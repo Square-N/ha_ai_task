@@ -1,9 +1,4 @@
 {
-  "entity_component": {
-    "_": {
-      "default": "mdi:robot-outline"
-    }
-  },
   "services": {
     "generate_data": {
       "service": "mdi:file-document-outline"
