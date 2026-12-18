@@ -9,12 +9,23 @@
           "chat_model": "对话模型",
           "image_model": "图像模型",
           "temperature": "温度 (0.0-2.0)",
-          "max_tokens": "最大令牌数 (1-8192)"
+          "max_tokens": "最大令牌数 (1-8192)",
+          "workspace_id": "百炼业务空间 ID（可选，用于决策模型）",
+          "decision_region": "决策模型地域"
+        }
+      },
+      "reconfigure": {
+        "title": "重新配置 AI Task",
+        "description": "配置决策模型使用的百炼业务空间。",
+        "data": {
+          "workspace_id": "百炼业务空间 ID",
+          "decision_region": "决策模型地域"
         }
       }
     },
     "error": {
       "invalid_auth": "无效的 API Key。请检查您的 DashScope API Key。",
+      "invalid_workspace": "业务空间 ID 无效、地域不正确，或决策模型不可用。",
       "unknown": "未知错误。请重试。"
     },
     "abort": {

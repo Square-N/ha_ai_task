@@ -21,6 +21,8 @@ CONF_IMAGE_MODEL = "image_model"
 CONF_CUSTOM_IMAGE_MODEL = "custom_image_model"
 CONF_RECOMMENDED = "recommended"
 CONF_RESPONSE_MODE = "response_mode"
+CONF_WORKSPACE_ID = "workspace_id"
+CONF_DECISION_REGION = "decision_region"
 
 # Default values
 DEFAULT_TITLE = "AI Task"
@@ -30,6 +32,7 @@ DEFAULT_TEMPERATURE = 0.7
 DEFAULT_TOP_P = 0.9
 DEFAULT_MAX_TOKENS = 8192  # Increased from 2048 — reasoning models (e.g. qwen3.6-flash) consume significant tokens for thinking
 DEFAULT_RESPONSE_MODE = "friendly"
+DEFAULT_DECISION_REGION = "cn-beijing"
 
 # Default Chinese-optimized prompt for Home Assistant
 DEFAULT_PROMPT = """你是一个专业的智能家居助手，运行在 Home Assistant 系统中。
@@ -91,6 +94,32 @@ IMAGE_EDITING_MODELS = [
 # Recommended models
 RECOMMENDED_CHAT_MODEL = "qwen3.6-flash"
 RECOMMENDED_IMAGE_MODEL = "qwen-image-2.0-pro"
+
+# Decision model (TypeSafe System One protocol)
+DECISION_MODEL = "decision-model"
+DECISION_ENDPOINT_TEMPLATE = (
+    "https://{workspace_id}.{region}.maas.aliyuncs.com"
+    "/compatible-mode/v1/systemone"
+)
+DECISION_REGIONS = [
+    "cn-beijing",
+    "ap-southeast-1",
+    "us-east-1",
+    "eu-central-1",
+    "ap-northeast-1",
+    "cn-hongkong",
+]
+DECISION_REGION_OPTIONS = [
+    {"label": "华北 2（北京）", "value": "cn-beijing"},
+    {"label": "新加坡", "value": "ap-southeast-1"},
+    {"label": "美国（弗吉尼亚）", "value": "us-east-1"},
+    {"label": "德国（法兰克福）", "value": "eu-central-1"},
+    {"label": "日本（东京）", "value": "ap-northeast-1"},
+    {"label": "中国香港", "value": "cn-hongkong"},
+]
+MAX_DECISION_QUESTIONS = 16
+MAX_DECISION_IMAGES = 4
+SUPPORTED_DECISION_IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp")
 
 
 def resolve_chat_model(model: str | None) -> str:

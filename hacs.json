@@ -1,7 +1,5 @@
 {
   "name": "ha AI Task",
-  "content_in_root": false,
-  "filename": "ha_ai_task.zip",
-  "render_readme": true,
-  "homeassistant": "2026.10.0"
+  "homeassistant": "2026.11.0",
+  "render_readme": true
 }

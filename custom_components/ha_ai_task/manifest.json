@@ -1,8 +1,6 @@
 {
   "domain": "ha_ai_task",
   "name": "AI Task (DashScope)",
-  "version": "0.4.1",
-  "config_entry_version": 1,
   "after_dependencies": ["assist_pipeline", "intent"],
   "codeowners": ["@Square-N"],
   "config_flow": true,
@@ -10,7 +8,7 @@
   "documentation": "https://github.com/Square-N/ha_ai_task",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "icon": "mdi:brain",
-  "requirements": ["aiohttp>=3.8.0", "aiofiles>=23.1.0"]
+  "issue_tracker": "https://github.com/Square-N/ha_ai_task/issues",
+  "requirements": ["aiohttp>=3.8.0", "aiofiles>=23.1.0"],
+  "version": "0.5.0"
 }
-

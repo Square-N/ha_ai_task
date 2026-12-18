@@ -33,15 +33,20 @@ from .const import (
     CONF_CHAT_MODEL,
     CONF_CUSTOM_CHAT_MODEL,
     CONF_CUSTOM_IMAGE_MODEL,
+    CONF_DECISION_REGION,
     CONF_IMAGE_MODEL,
     CONF_MAX_TOKENS,
     CONF_PROMPT,
-    CONF_RECOMMENDED,
     CONF_RESPONSE_MODE,
     CONF_TEMPERATURE,
     CONF_TOP_P,
+    CONF_WORKSPACE_ID,
+    DECISION_MODEL,
+    DECISION_REGION_OPTIONS,
+    DECISION_REGIONS,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONVERSATION_NAME,
+    DEFAULT_DECISION_REGION,
     DEFAULT_MAX_TOKENS,
     DEFAULT_PROMPT,
     DEFAULT_RESPONSE_MODE,
@@ -54,7 +59,6 @@ from .const import (
     RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_CONVERSATION_OPTIONS,
     RECOMMENDED_IMAGE_MODEL,
-    RESPONSE_MODES,
     SUPPORTED_CHAT_MODELS,
     SUPPORTED_IMAGE_MODELS,
     TIMEOUT_SECONDS,
@@ -65,35 +69,95 @@ from .helpers import DashScopeAPIClient
 
 async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, Any]:
     """Validate the user input allows us to connect."""
-    
+    workspace_id = str(data.get(CONF_WORKSPACE_ID) or "").strip()
+    if workspace_id:
+        data[CONF_WORKSPACE_ID] = workspace_id
+    else:
+        data.pop(CONF_WORKSPACE_ID, None)
+    data[CONF_DECISION_REGION] = str(
+        data.get(CONF_DECISION_REGION) or DEFAULT_DECISION_REGION
+    )
+
     session = aiohttp.ClientSession(
         timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS)
     )
-    
+
     try:
-        # Test API connection with the selected model. resolve_chat_model()
-        # falls back to the recommended model when a stale/retired model was
-        # stored, so the connectivity test can never probe a dead model.
-        test_model = resolve_chat_model(data.get(CONF_CHAT_MODEL))
-        client = DashScopeAPIClient(session, data[CONF_API_KEY])
+        try:
+            # Test API connection with the selected model. resolve_chat_model()
+            # falls back to the recommended model when a stale/retired model was
+            # stored, so the connectivity test can never probe a dead model.
+            test_model = resolve_chat_model(data.get(CONF_CHAT_MODEL))
+            client = DashScopeAPIClient(session, data[CONF_API_KEY])
 
-        await client.generate_text(
-            model=test_model,
-            messages=[{"role": "user", "content": "Hello"}],
-            max_tokens=10
-        )
+            await client.generate_text(
+                model=test_model,
+                messages=[{"role": "user", "content": "Hello"}],
+                max_tokens=10
+            )
 
-    except Exception as err:
-        LOGGER.error("Failed to validate API key with model %s: %s", test_model, err)
-        raise InvalidAuth from err
+        except Exception as err:
+            LOGGER.error(
+                "Failed to validate API key with model %s: %s", test_model, err
+            )
+            raise InvalidAuth from err
+
+        await validate_decision_input(hass, data, session=session)
     finally:
         await session.close()
-    
+
     return {"title": DEFAULT_TITLE}
 
 
 class InvalidAuth(HomeAssistantError):
     """Error to indicate there is invalid auth."""
+
+
+class InvalidWorkspace(HomeAssistantError):
+    """Error to indicate the decision workspace is invalid."""
+
+
+async def validate_decision_input(
+    hass: HomeAssistant,
+    data: dict[str, Any],
+    session: aiohttp.ClientSession | None = None,
+) -> None:
+    """Validate the optional Bailian decision endpoint configuration."""
+    workspace_id = str(data.get(CONF_WORKSPACE_ID) or "").strip()
+    if not workspace_id:
+        return
+
+    region = str(data.get(CONF_DECISION_REGION) or DEFAULT_DECISION_REGION)
+    owns_session = session is None
+    if session is None:
+        session = aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS)
+        )
+    try:
+        client = DashScopeAPIClient(session, data[CONF_API_KEY])
+        await client.evaluate_decision(
+            workspace_id=workspace_id,
+            region=region,
+            model=DECISION_MODEL,
+            state="connectivity test",
+            questions={
+                "ok": {
+                    "type": "noul",
+                    "instructions": "Is this a connectivity test?",
+                }
+            },
+        )
+    except Exception as err:
+        LOGGER.error(
+            "Failed to validate Bailian decision endpoint (workspace=%s, region=%s): %s",
+            workspace_id,
+            region,
+            err,
+        )
+        raise InvalidWorkspace from err
+    finally:
+        if owns_session:
+            await session.close()
 
 
 class AITaskConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -113,6 +177,8 @@ class AITaskConfigFlow(ConfigFlow, domain=DOMAIN):
                 info = await validate_input(self.hass, user_input)
             except InvalidAuth:
                 errors["base"] = "invalid_auth"
+            except InvalidWorkspace:
+                errors["base"] = "invalid_workspace"
             except Exception:
                 LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
@@ -182,6 +248,88 @@ class AITaskConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_MAX_TOKENS,
                         default=DEFAULT_MAX_TOKENS,
                     ): vol.All(vol.Coerce(int), vol.Range(min=1, max=8192)),
+                    vol.Optional(
+                        CONF_WORKSPACE_ID,
+                        description={"suggested_value": ""},
+                    ): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.TEXT)
+                    ),
+                    vol.Optional(
+                        CONF_DECISION_REGION,
+                        default=DEFAULT_DECISION_REGION,
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=DECISION_REGION_OPTIONS,
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration of the integration entry."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            new_data = dict(entry.data)
+            workspace_id = str(user_input.get(CONF_WORKSPACE_ID) or "").strip()
+            if workspace_id:
+                new_data[CONF_WORKSPACE_ID] = workspace_id
+            else:
+                new_data.pop(CONF_WORKSPACE_ID, None)
+            new_data[CONF_DECISION_REGION] = str(
+                user_input.get(CONF_DECISION_REGION) or DEFAULT_DECISION_REGION
+            )
+
+            try:
+                await validate_decision_input(self.hass, new_data)
+            except InvalidWorkspace:
+                errors["base"] = "invalid_workspace"
+            except Exception:
+                LOGGER.exception("Unexpected exception")
+                errors["base"] = "unknown"
+            else:
+                if entry.update_listeners:
+                    return self.async_update_and_abort(entry, data=new_data)
+                return self.async_update_reload_and_abort(entry, data=new_data)
+
+        workspace_default = (
+            user_input.get(CONF_WORKSPACE_ID)
+            if user_input is not None
+            else entry.data.get(CONF_WORKSPACE_ID)
+        ) or ""
+        region_default = (
+            user_input.get(CONF_DECISION_REGION)
+            if user_input is not None
+            else entry.data.get(CONF_DECISION_REGION)
+        ) or DEFAULT_DECISION_REGION
+        if region_default not in DECISION_REGIONS:
+            region_default = DEFAULT_DECISION_REGION
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_WORKSPACE_ID,
+                        description={"suggested_value": str(workspace_default)},
+                    ): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.TEXT)
+                    ),
+                    vol.Optional(
+                        CONF_DECISION_REGION,
+                        default=str(region_default),
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=DECISION_REGION_OPTIONS,
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
                 }
             ),
             errors=errors,

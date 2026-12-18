@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import math
+import mimetypes
+
 import aiohttp
 from json import JSONDecodeError
 from typing import TYPE_CHECKING
@@ -16,11 +19,17 @@ from homeassistant.util.json import json_loads
 from .const import (
     CONF_CHAT_MODEL,
     CONF_CUSTOM_IMAGE_MODEL,
+    CONF_DECISION_REGION,
     CONF_IMAGE_MODEL,
-    CONF_RECOMMENDED,
+    CONF_WORKSPACE_ID,
+    DECISION_MODEL,
+    DEFAULT_DECISION_REGION,
     LOGGER,
+    MAX_DECISION_IMAGES,
+    MAX_DECISION_QUESTIONS,
     RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_IMAGE_MODEL,
+    SUPPORTED_DECISION_IMAGE_TYPES,
 )
 from .entity import (
     ERROR_GETTING_RESPONSE,
@@ -63,11 +72,216 @@ class AITaskEntity(
         """Initialize the entity."""
         super().__init__(entry, subentry)
         self.hass = hass
-        self._attr_supported_features = (
+        features = (
             ai_task.AITaskEntityFeature.GENERATE_DATA
             | ai_task.AITaskEntityFeature.GENERATE_IMAGE
             | ai_task.AITaskEntityFeature.SUPPORT_ATTACHMENTS
         )
+        if self.entry.data.get(CONF_WORKSPACE_ID):
+            features |= ai_task.AITaskEntityFeature.EVALUATE
+        self._attr_supported_features = features
+
+    async def _async_evaluate(
+        self, task: ai_task.EvaluationTask
+    ) -> ai_task.EvaluationTaskResult:
+        """Evaluate typed questions with the Bailian decision model."""
+        workspace_id = str(self.entry.data.get(CONF_WORKSPACE_ID) or "").strip()
+        if not workspace_id:
+            raise HomeAssistantError(
+                "Bailian workspace ID is not configured; add it in the integration configuration"
+            )
+        if not task.questions:
+            raise HomeAssistantError("No questions provided for decision evaluation")
+        if len(task.questions) > MAX_DECISION_QUESTIONS:
+            raise HomeAssistantError(
+                "Bailian decision model supports at most "
+                f"{MAX_DECISION_QUESTIONS} questions per request"
+            )
+
+        images = await self._async_prepare_decision_images(task.attachments)
+        region = str(
+            self.entry.data.get(CONF_DECISION_REGION) or DEFAULT_DECISION_REGION
+        )
+        questions = {
+            question_id: dict(question)
+            for question_id, question in task.questions.items()
+        }
+        response = await self.client.evaluate_decision(
+            workspace_id=workspace_id,
+            region=region,
+            model=DECISION_MODEL,
+            state=task.state,
+            questions=questions,
+            images=images or None,
+        )
+        return ai_task.EvaluationTaskResult(
+            answers=self._parse_decision_answers(
+                task.questions, response.get("answers")
+            )
+        )
+
+    async def _async_prepare_decision_images(
+        self, attachments: list[conversation.Attachment] | None
+    ) -> list[str]:
+        """Convert image attachments to data URLs for the decision API."""
+        if not attachments:
+            return []
+        if len(attachments) > MAX_DECISION_IMAGES:
+            raise HomeAssistantError(
+                "Bailian decision model supports at most "
+                f"{MAX_DECISION_IMAGES} images per request"
+            )
+
+        images: list[str] = []
+        for attachment in attachments:
+            mime_type = (attachment.mime_type or "").strip().lower()
+            if not mime_type:
+                mime_type = (
+                    mimetypes.guess_type(str(attachment.path))[0] or ""
+                )
+            mime_type = mime_type.split(";", 1)[0].strip().lower()
+            if mime_type == "image/jpg":
+                mime_type = "image/jpeg"
+            if not mime_type.startswith("image/"):
+                raise HomeAssistantError(
+                    "Bailian decision model only supports image attachments"
+                )
+            if mime_type not in SUPPORTED_DECISION_IMAGE_TYPES:
+                raise HomeAssistantError(
+                    f"Bailian decision model does not support {mime_type}; "
+                    "use JPEG, PNG or WebP"
+                )
+            images.append(
+                await file_to_data_uri(str(attachment.path), mime_type)
+            )
+        return images
+
+    @staticmethod
+    def _as_probability(value: object, question_id: str, field: str) -> float:
+        """Validate and convert a probability value."""
+        if isinstance(value, bool):
+            raise HomeAssistantError(
+                f"Decision model returned an invalid {field} for question {question_id}"
+            )
+        try:
+            probability = float(value)
+        except (TypeError, ValueError) as err:
+            raise HomeAssistantError(
+                f"Decision model returned an invalid {field} for question {question_id}"
+            ) from err
+        if not math.isfinite(probability) or probability < 0 or probability > 1:
+            raise HomeAssistantError(
+                f"Decision model returned an invalid {field} for question {question_id}"
+            )
+        return probability
+
+    def _parse_decision_answers(
+        self,
+        questions: dict[str, object],
+        raw_answers: object,
+    ) -> dict[str, ai_task.EvaluationAnswer]:
+        """Validate and convert Bailian answers to HA AI Task answers."""
+        if not isinstance(raw_answers, dict) or set(raw_answers) != set(questions):
+            raise HomeAssistantError(
+                "Decision model returned answers that do not match the questions"
+            )
+
+        answers: dict[str, ai_task.EvaluationAnswer] = {}
+        for question_id, question in questions.items():
+            answer = raw_answers[question_id]
+            question_type = (
+                question.get("type") if isinstance(question, dict) else None
+            )
+            if (
+                not isinstance(answer, dict)
+                or answer.get("type") != question_type
+            ):
+                raise HomeAssistantError(
+                    f"Decision model returned an unexpected answer type for question {question_id}"
+                )
+
+            if question_type == "noul":
+                answers[question_id] = ai_task.NoulAnswer(
+                    noul=self._as_probability(
+                        answer.get("noul"), question_id, "noul"
+                    )
+                )
+            elif question_type == "choice":
+                criteria = question.get("criteria") if isinstance(question, dict) else None
+                raw_probabilities = answer.get("probabilities")
+                if (
+                    not isinstance(criteria, dict)
+                    or not isinstance(raw_probabilities, dict)
+                    or set(raw_probabilities) != set(criteria)
+                ):
+                    raise HomeAssistantError(
+                        f"Decision model returned invalid choices for question {question_id}"
+                    )
+                choice = answer.get("choice")
+                if choice not in criteria:
+                    raise HomeAssistantError(
+                        f"Decision model returned an invalid choice for question {question_id}"
+                    )
+                answers[question_id] = ai_task.ChoiceAnswer(
+                    choice=choice,
+                    probabilities={
+                        str(key): self._as_probability(
+                            value, question_id, "probability"
+                        )
+                        for key, value in raw_probabilities.items()
+                    },
+                )
+            elif question_type == "score":
+                criteria = question.get("criteria") if isinstance(question, dict) else None
+                raw_probabilities = answer.get("probabilities")
+                if (
+                    not isinstance(criteria, list)
+                    or len(criteria) < 2
+                    or not isinstance(raw_probabilities, dict)
+                ):
+                    raise HomeAssistantError(
+                        f"Decision model returned invalid score data for question {question_id}"
+                    )
+                levels = [str(index) for index in range(len(criteria))]
+                if set(raw_probabilities) != set(levels):
+                    raise HomeAssistantError(
+                        f"Decision model returned invalid score levels for question {question_id}"
+                    )
+                raw_score = answer.get("score")
+                if isinstance(raw_score, bool):
+                    raise HomeAssistantError(
+                        f"Decision model returned an invalid score for question {question_id}"
+                    )
+                try:
+                    score = float(raw_score)
+                except (TypeError, ValueError) as err:
+                    raise HomeAssistantError(
+                        f"Decision model returned an invalid score for question {question_id}"
+                    ) from err
+                if (
+                    not math.isfinite(score)
+                    or score < -1e-6
+                    or score > len(criteria) - 1 + 1e-6
+                ):
+                    raise HomeAssistantError(
+                        f"Decision model returned an out-of-range score for question {question_id}"
+                    )
+                score = min(max(score, 0.0), float(len(criteria) - 1))
+                answers[question_id] = ai_task.ScoreAnswer(
+                    score=score,
+                    probabilities=[
+                        self._as_probability(
+                            raw_probabilities[level], question_id, "probability"
+                        )
+                        for level in levels
+                    ],
+                )
+            else:
+                raise HomeAssistantError(
+                    f"Unsupported decision question type for question {question_id}"
+                )
+
+        return answers
 
     async def _async_generate_data(
         self,

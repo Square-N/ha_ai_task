@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import aiohttp
-import asyncio
 import base64
 import json
-import logging
+import re
 from typing import Any
 
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import (
+    DECISION_ENDPOINT_TEMPLATE,
+    DECISION_REGIONS,
     ERROR_GETTING_RESPONSE,
     ERROR_INVALID_RESPONSE,
     LOGGER,
@@ -204,6 +205,83 @@ class DashScopeAPIClient:
             raise HomeAssistantError(ERROR_GETTING_RESPONSE) from err
         except json.JSONDecodeError as err:
             LOGGER.error("Failed to decode DashScope image response: %s", err)
+            raise HomeAssistantError(ERROR_INVALID_RESPONSE) from err
+
+    async def evaluate_decision(
+        self,
+        *,
+        workspace_id: str,
+        region: str,
+        model: str,
+        state: Any,
+        questions: dict[str, Any],
+        images: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Evaluate typed questions with the Bailian decision model."""
+        workspace_id = (workspace_id or "").strip()
+        if not workspace_id or not re.fullmatch(r"[A-Za-z0-9-]+", workspace_id):
+            raise HomeAssistantError("Invalid Bailian workspace ID")
+        if region not in DECISION_REGIONS:
+            raise HomeAssistantError(f"Unsupported Bailian decision region: {region}")
+
+        if state is None:
+            payload_state: Any = ""
+        elif isinstance(state, (str, dict, list)):
+            payload_state = state
+        else:
+            payload_state = json.dumps(state)
+
+        payload: dict[str, Any] = {
+            "model": model,
+            "state": payload_state,
+            "questions": questions,
+        }
+        if images:
+            payload["images"] = [{"url": image} for image in images]
+
+        url = DECISION_ENDPOINT_TEMPLATE.format(
+            workspace_id=workspace_id, region=region
+        )
+        try:
+            async with self.session.post(
+                url, headers={**self.headers}, json=payload
+            ) as response:
+                if response.status != 200:
+                    error_text = await response.text()
+                    LOGGER.error(
+                        "DashScope decision API error: %s - %s",
+                        response.status,
+                        error_text,
+                    )
+                    detail: str | None = None
+                    try:
+                        error_json = json.loads(error_text)
+                        if isinstance(error_json, dict):
+                            detail = (
+                                error_json.get("message")
+                                or error_json.get("error_code")
+                            )
+                    except (TypeError, ValueError):
+                        pass
+                    if not isinstance(detail, str) or not detail:
+                        detail = "unexpected response"
+                    detail = detail[:200]
+                    raise HomeAssistantError(
+                        f"DashScope decision API error: {response.status} - {detail}"
+                    )
+
+                result = await response.json()
+
+            if not isinstance(result, dict) or "answers" not in result:
+                LOGGER.error("Invalid DashScope decision response: %s", result)
+                raise HomeAssistantError(ERROR_INVALID_RESPONSE)
+            return result
+
+        except aiohttp.ClientError as err:
+            LOGGER.error("Network error calling DashScope decision API: %s", err)
+            raise HomeAssistantError(ERROR_GETTING_RESPONSE) from err
+        except json.JSONDecodeError as err:
+            LOGGER.error("Failed to decode DashScope decision response: %s", err)
             raise HomeAssistantError(ERROR_INVALID_RESPONSE) from err
 
 

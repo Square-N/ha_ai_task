@@ -9,12 +9,23 @@
           "chat_model": "Chat Model",
           "image_model": "Image Model",
           "temperature": "Temperature (0.0-2.0)",
-          "max_tokens": "Max Tokens (1-8192)"
+          "max_tokens": "Max Tokens (1-8192)",
+          "workspace_id": "Bailian Workspace ID (optional, for decision model)",
+          "decision_region": "Decision Model Region"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure AI Task",
+        "description": "Configure the Bailian workspace used by the decision model.",
+        "data": {
+          "workspace_id": "Bailian Workspace ID",
+          "decision_region": "Decision Model Region"
         }
       }
     },
     "error": {
       "invalid_auth": "Invalid API key. Please check your DashScope API key.",
+      "invalid_workspace": "Invalid Bailian workspace ID, region, or decision model is unavailable.",
       "unknown": "Unknown error occurred. Please try again."
     },
     "abort": {
