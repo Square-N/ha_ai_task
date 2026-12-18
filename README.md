@@ -16,7 +16,7 @@
 - **AI Task 实体**：支持在自动化或脚本中调用百炼文本与图像模型，支持自定义提示词与采样参数。
 - **决策模型（Decision）**：配置百炼业务空间 ID 后，现有 AI Task 实体同时支持 `ai_task.evaluate`，可对文本或图片做是非判断、多选一和有序评分，返回概率分布。
 - **内置常用百炼模型**：
-  - 文本 / 多模态：`qwen3.6-flash`（推荐）、`qwen3.7-flash`、`qwen-plus`、`qwen-max`
+  - 文本 / 多模态：`qwen3.6-flash`、`qwen3.7-flash`、`qwen3.8-flash`、`qwen-plus`、`qwen-max`
   - 图像：`qwen-image-2.0-pro`
   - 同时支持手动输入自定义模型名称。
 - **标准 AI Task 服务**：使用 Home Assistant 自带的 `ai_task.generate_data`、`ai_task.generate_image` 和 `ai_task.evaluate`。
@@ -54,7 +54,7 @@
 
 ## 说明
 
-本项目是 Vibe Coding 产物，基于上游仓库修改，开发所用模型为 **DeepSeek V4.0 Flash**，代码审查模型为 **GLM-5.3**。已经过实际部署验证，但用于生产环境仍建议复核配置与代码。
+本项目是 Vibe Coding 产物，基于上游仓库修改，开发所用模型为 **DeepSeek V4.1 Flash 1214**，代码审查模型为 **Gemini 4 Hydrogen**。已经过实际部署验证，但用于生产环境仍建议复核配置与代码。
 
 ## License
 

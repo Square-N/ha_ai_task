@@ -19,6 +19,7 @@ generate_content:
           options:
             - "qwen3.6-flash"
             - "qwen3.7-flash"
+            - "qwen3.8-flash"
             - "qwen-plus"
             - "qwen-max"
     temperature:

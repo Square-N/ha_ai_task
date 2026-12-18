@@ -79,6 +79,7 @@ DASHSCOPE_API_BASE = "https://dashscope.aliyuncs.com/compatible-mode/"
 SUPPORTED_CHAT_MODELS = [
     "qwen3.6-flash",
     "qwen3.7-flash",
+    "qwen3.8-flash",
     "qwen-plus",
     "qwen-max",
 ]
