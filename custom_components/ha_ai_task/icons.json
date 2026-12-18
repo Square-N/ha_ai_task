@@ -4,18 +4,6 @@
       "default": "mdi:robot-outline"
     }
   },
-  "entity": {
-    "conversation": {
-      "_": {
-        "default": "mdi:brain"
-      }
-    },
-    "ai_task": {
-      "_": {
-        "default": "mdi:robot"
-      }
-    }
-  },
   "services": {
     "generate_data": {
       "service": "mdi:file-document-outline"
