@@ -56,13 +56,10 @@
             "prompt": "System Prompt",
             "llm_hass_api": "Control Home Assistant",
             "chat_model": "Chat Model",
-            "image_model": "Image Model",
+            "custom_chat_model": "Custom Chat Model",
             "temperature": "Temperature",
             "top_p": "Top P",
-            "max_tokens": "Max Tokens",
-            "response_mode": "Response Mode",
-            "custom_chat_model": "Custom Chat Model",
-            "custom_image_model": "Custom Image Model"
+            "max_tokens": "Max Tokens"
           },
           "title": "Configure conversation agent"
         }
@@ -81,16 +78,13 @@
       "step": {
         "set_options": {
           "data": {
-            "prompt": "System Prompt",
-            "llm_hass_api": "Control Home Assistant",
             "chat_model": "Chat Model",
+            "custom_chat_model": "Custom Chat Model",
             "image_model": "Image Model",
+            "custom_image_model": "Custom Image Model",
             "temperature": "Temperature",
             "top_p": "Top P",
-            "max_tokens": "Max Tokens",
-            "response_mode": "Response Mode",
-            "custom_chat_model": "Custom Chat Model",
-            "custom_image_model": "Custom Image Model"
+            "max_tokens": "Max Tokens"
           },
           "title": "Configure AI task"
         }

@@ -11,5 +11,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/Square-N/ha_ai_task/issues",
   "requirements": ["aiofiles>=23.1.0"],
-  "version": "0.5.2"
+  "version": "0.5.3"
 }

@@ -37,13 +37,12 @@ from .const import (
     DEFAULT_TEMPERATURE,
     DEFAULT_TOP_P,
     DOMAIN,
+    ERROR_GETTING_RESPONSE,
     INTEGRATION_VERSION,
     LOGGER,
     RECOMMENDED_CHAT_MODEL,
 )
 from .helpers import DashScopeAPIClient, file_to_data_uri
-
-ERROR_GETTING_RESPONSE = "Error getting response from AI API"
 
 # Max number of tool iterations to prevent infinite loops
 MAX_TOOL_ITERATIONS = 10

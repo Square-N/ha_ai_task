@@ -36,7 +36,6 @@ from .const import (
     CONF_IMAGE_MODEL,
     CONF_MAX_TOKENS,
     CONF_PROMPT,
-    CONF_RESPONSE_MODE,
     CONF_TEMPERATURE,
     CONF_TOP_P,
     CONF_WORKSPACE_ID,
@@ -48,7 +47,6 @@ from .const import (
     DEFAULT_DECISION_REGION,
     DEFAULT_MAX_TOKENS,
     DEFAULT_PROMPT,
-    DEFAULT_RESPONSE_MODE,
     DEFAULT_TEMPERATURE,
     DEFAULT_TITLE,
     DEFAULT_TOP_P,
@@ -505,9 +503,10 @@ class AITaskSubentryFlowHandler(ConfigSubentryFlow):
         if isinstance(suggested_llm_apis, str):
             suggested_llm_apis = [suggested_llm_apis]
 
-        return self.async_show_form(
-            step_id="set_options",
-            data_schema=vol.Schema(
+        schema: dict[Any, Any] = {}
+
+        if self._subentry_type == "conversation":
+            schema.update(
                 {
                     vol.Optional(
                         CONF_PROMPT,
@@ -521,34 +520,32 @@ class AITaskSubentryFlowHandler(ConfigSubentryFlow):
                     ): SelectSelector(
                         SelectSelectorConfig(options=hass_apis, multiple=True)
                     ),
-                    vol.Optional(
-                        CONF_RESPONSE_MODE,
-                        default=options.get(CONF_RESPONSE_MODE, DEFAULT_RESPONSE_MODE),
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=[
-                                {"label": "友好模式（推荐）", "value": "friendly"},
-                                {"label": "静音模式", "value": "silent"},
-                                {"label": "简单确认", "value": "simple"},
-                            ],
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                    vol.Optional(
-                        CONF_CHAT_MODEL,
-                        default=resolve_chat_model(options.get(CONF_CHAT_MODEL)),
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=SUPPORTED_CHAT_MODELS,
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                    vol.Optional(
-                        CONF_CUSTOM_CHAT_MODEL,
-                        description={"suggested_value": options.get(CONF_CUSTOM_CHAT_MODEL, "")},
-                    ): TextSelector(
-                        TextSelectorConfig(type=TextSelectorType.TEXT)
-                    ),
+                }
+            )
+
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_CHAT_MODEL,
+                    default=resolve_chat_model(options.get(CONF_CHAT_MODEL)),
+                ): SelectSelector(
+                    SelectSelectorConfig(
+                        options=SUPPORTED_CHAT_MODELS,
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_CUSTOM_CHAT_MODEL,
+                    description={"suggested_value": options.get(CONF_CUSTOM_CHAT_MODEL, "")},
+                ): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.TEXT)
+                ),
+            }
+        )
+
+        if self._subentry_type == "ai_task_data":
+            schema.update(
+                {
                     vol.Optional(
                         CONF_IMAGE_MODEL,
                         default=options.get(CONF_IMAGE_MODEL, RECOMMENDED_IMAGE_MODEL),
@@ -564,20 +561,29 @@ class AITaskSubentryFlowHandler(ConfigSubentryFlow):
                     ): TextSelector(
                         TextSelectorConfig(type=TextSelectorType.TEXT)
                     ),
-                    vol.Optional(
-                        CONF_TEMPERATURE,
-                        default=options.get(CONF_TEMPERATURE, DEFAULT_TEMPERATURE),
-                    ): vol.All(vol.Coerce(float), vol.Range(min=0, max=2)),
-                    vol.Optional(
-                        CONF_TOP_P,
-                        default=options.get(CONF_TOP_P, DEFAULT_TOP_P),
-                    ): vol.All(vol.Coerce(float), vol.Range(min=0, max=1)),
-                    vol.Optional(
-                        CONF_MAX_TOKENS,
-                        default=options.get(CONF_MAX_TOKENS, DEFAULT_MAX_TOKENS),
-                    ): vol.All(vol.Coerce(int), vol.Range(min=1, max=8192)),
                 }
-            ),
+            )
+
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_TEMPERATURE,
+                    default=options.get(CONF_TEMPERATURE, DEFAULT_TEMPERATURE),
+                ): vol.All(vol.Coerce(float), vol.Range(min=0, max=2)),
+                vol.Optional(
+                    CONF_TOP_P,
+                    default=options.get(CONF_TOP_P, DEFAULT_TOP_P),
+                ): vol.All(vol.Coerce(float), vol.Range(min=0, max=1)),
+                vol.Optional(
+                    CONF_MAX_TOKENS,
+                    default=options.get(CONF_MAX_TOKENS, DEFAULT_MAX_TOKENS),
+                ): vol.All(vol.Coerce(int), vol.Range(min=1, max=8192)),
+            }
+        )
+
+        return self.async_show_form(
+            step_id="set_options",
+            data_schema=vol.Schema(schema),
         )
 
     async def async_step_user(

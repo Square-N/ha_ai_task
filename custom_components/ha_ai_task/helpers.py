@@ -41,7 +41,6 @@ class DashScopeAPIClient:
         temperature: float = 0.7,
         top_p: float = 0.9,
         max_tokens: int = 2048,
-        stream: bool = False,
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str = "auto",
     ) -> dict[str, Any]:
@@ -99,7 +98,6 @@ class DashScopeAPIClient:
         prompt: str,
         image_url: str | None = None,
         size: str | None = None,
-        quality: str = "standard",
         n: int = 1,
         negative_prompt: str | None = None,
         prompt_extend: bool | None = None,
@@ -112,7 +110,6 @@ class DashScopeAPIClient:
             image_url: Optional input image URL or data URI (for image editing)
             size: Image size (e.g. 2048*1536). If omitted for editing mode,
                   API will auto-match input image aspect ratio.
-            quality: Image quality (ignored by DashScope, kept for compat)
             n: Number of images to generate
             negative_prompt: Text describing what NOT to include in the image
             prompt_extend: Override prompt auto-expansion. Default: true for
@@ -158,10 +155,6 @@ class DashScopeAPIClient:
             },
             "parameters": parameters,
         }
-
-        # For text-to-image, simplify the content (no image field)
-        if not is_editing:
-            payload["input"]["messages"][0]["content"] = [{"text": prompt}]
 
         try:
             url = f"{self.native_base}services/aigc/multimodal-generation/generation"

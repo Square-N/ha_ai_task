@@ -8,7 +8,7 @@ from homeassistant.helpers import llm
 
 DOMAIN = "ha_ai_task"
 LOGGER = logging.getLogger(__package__)
-INTEGRATION_VERSION = "0.5.2"
+INTEGRATION_VERSION = "0.5.3"
 
 # Configuration keys
 CONF_API_KEY = "api_key"
@@ -20,8 +20,6 @@ CONF_CHAT_MODEL = "chat_model"
 CONF_CUSTOM_CHAT_MODEL = "custom_chat_model"
 CONF_IMAGE_MODEL = "image_model"
 CONF_CUSTOM_IMAGE_MODEL = "custom_image_model"
-CONF_RECOMMENDED = "recommended"
-CONF_RESPONSE_MODE = "response_mode"
 CONF_WORKSPACE_ID = "workspace_id"
 CONF_DECISION_REGION = "decision_region"
 
@@ -32,7 +30,6 @@ DEFAULT_CONVERSATION_NAME = "AI Conversation"
 DEFAULT_TEMPERATURE = 0.7
 DEFAULT_TOP_P = 0.9
 DEFAULT_MAX_TOKENS = 8192  # Increased from 2048 — reasoning models (e.g. qwen3.6-flash) consume significant tokens for thinking
-DEFAULT_RESPONSE_MODE = "friendly"
 DEFAULT_DECISION_REGION = "cn-beijing"
 
 # Default Chinese-optimized prompt for Home Assistant
@@ -158,23 +155,10 @@ def configured_chat_model(entry: Any) -> str:
     return resolve_chat_model(entry.data.get(CONF_CHAT_MODEL))
 
 
-# Response modes
-RESPONSE_MODE_FRIENDLY = "friendly"
-RESPONSE_MODE_SILENT = "silent"
-RESPONSE_MODE_SIMPLE = "simple"
-
-RESPONSE_MODES = [
-    RESPONSE_MODE_FRIENDLY,
-    RESPONSE_MODE_SILENT,
-    RESPONSE_MODE_SIMPLE,
-]
-
 # Recommended options for Conversation
 RECOMMENDED_CONVERSATION_OPTIONS = {
     CONF_PROMPT: DEFAULT_PROMPT,
     CONF_LLM_HASS_API: [llm.LLM_API_ASSIST],
-    CONF_RESPONSE_MODE: DEFAULT_RESPONSE_MODE,
-    CONF_RECOMMENDED: True,
 }
 
 # Recommended options for AI Task
@@ -183,7 +167,6 @@ RECOMMENDED_AI_TASK_OPTIONS = {
     CONF_TEMPERATURE: DEFAULT_TEMPERATURE,
     CONF_TOP_P: DEFAULT_TOP_P,
     CONF_MAX_TOKENS: DEFAULT_MAX_TOKENS,
-    CONF_RECOMMENDED: True,
 }
 
 # Timeout settings — increased from 30 to 60s for reasoning models (e.g. qwen3.6-flash takes longer)

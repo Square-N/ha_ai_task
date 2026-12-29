@@ -23,7 +23,6 @@ from .const import (
     CONF_IMAGE_MODEL,
     CONF_MAX_TOKENS,
     CONF_PROMPT,
-    CONF_RESPONSE_MODE,
     CONF_TEMPERATURE,
     CONF_TOP_P,
     DEFAULT_AI_TASK_NAME,
@@ -103,7 +102,6 @@ async def async_migrate_entry(hass: HomeAssistant, entry: AITaskConfigEntry) -> 
             for key in (
                 CONF_PROMPT,
                 CONF_LLM_HASS_API,
-                CONF_RESPONSE_MODE,
                 CONF_CHAT_MODEL,
                 CONF_CUSTOM_CHAT_MODEL,
                 CONF_TEMPERATURE,
