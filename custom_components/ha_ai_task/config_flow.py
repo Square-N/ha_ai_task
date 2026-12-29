@@ -61,12 +61,17 @@ from .const import (
     SUPPORTED_CHAT_MODELS,
     SUPPORTED_IMAGE_MODELS,
     TIMEOUT_SECONDS,
+    configured_chat_model,
     resolve_chat_model,
 )
 from .helpers import DashScopeAPIClient
 
 
-async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, Any]:
+async def validate_input(
+    hass: HomeAssistant,
+    data: dict[str, Any],
+    test_model: str | None = None,
+) -> dict[str, Any]:
     """Validate the user input allows us to connect."""
     workspace_id = str(data.get(CONF_WORKSPACE_ID) or "").strip()
     if workspace_id:
@@ -86,10 +91,13 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
             # Test API connection with the selected model. resolve_chat_model()
             # falls back to the recommended model when a stale/retired model was
             # stored, so the connectivity test can never probe a dead model.
-            custom_chat_model = str(data.get(CONF_CUSTOM_CHAT_MODEL) or "").strip()
-            test_model = custom_chat_model or resolve_chat_model(
-                data.get(CONF_CHAT_MODEL)
-            )
+            if not test_model:
+                custom_chat_model = str(
+                    data.get(CONF_CUSTOM_CHAT_MODEL) or ""
+                ).strip()
+                test_model = custom_chat_model or resolve_chat_model(
+                    data.get(CONF_CHAT_MODEL)
+                )
             client = DashScopeAPIClient(session, data[CONF_API_KEY])
 
             await client.generate_text(
@@ -299,6 +307,9 @@ class AITaskConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             new_data = dict(entry.data)
+            new_api_key = str(user_input.get(CONF_API_KEY) or "").strip()
+            if new_api_key:
+                new_data[CONF_API_KEY] = new_api_key
             workspace_id = str(user_input.get(CONF_WORKSPACE_ID) or "").strip()
             if workspace_id:
                 new_data[CONF_WORKSPACE_ID] = workspace_id
@@ -309,7 +320,13 @@ class AITaskConfigFlow(ConfigFlow, domain=DOMAIN):
             )
 
             try:
-                await validate_decision_input(self.hass, new_data)
+                await validate_input(
+                    self.hass,
+                    new_data,
+                    test_model=configured_chat_model(entry),
+                )
+            except InvalidAuth:
+                errors["base"] = "invalid_auth"
             except InvalidWorkspace:
                 errors["base"] = "invalid_workspace"
             except Exception:
@@ -338,6 +355,12 @@ class AITaskConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=vol.Schema(
                 {
                     vol.Optional(
+                        CONF_API_KEY,
+                        description={"suggested_value": ""},
+                    ): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                    ),
+                    vol.Optional(
                         CONF_WORKSPACE_ID,
                         description={"suggested_value": str(workspace_default)},
                     ): TextSelector(
@@ -355,6 +378,57 @@ class AITaskConfigFlow(ConfigFlow, domain=DOMAIN):
                 }
             ),
             errors=errors,
+        )
+
+    async def async_step_reauth(
+        self, entry_data: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Handle re-authentication when the API key is rejected."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for a new API key and validate it."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            new_api_key = str(user_input.get(CONF_API_KEY) or "").strip()
+            if not new_api_key:
+                errors["base"] = "invalid_auth"
+            else:
+                new_data = {**entry.data, CONF_API_KEY: new_api_key}
+                try:
+                    await validate_input(
+                        self.hass,
+                        new_data,
+                        test_model=configured_chat_model(entry),
+                    )
+                except InvalidAuth:
+                    errors["base"] = "invalid_auth"
+                except InvalidWorkspace:
+                    errors["base"] = "invalid_workspace"
+                except Exception:
+                    LOGGER.exception("Unexpected exception")
+                    errors["base"] = "unknown"
+                else:
+                    return self.async_update_reload_and_abort(
+                        entry,
+                        data=new_data,
+                    )
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_API_KEY): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                    ),
+                }
+            ),
+            errors=errors,
+            description_placeholders={"title": entry.title},
         )
 
     @classmethod

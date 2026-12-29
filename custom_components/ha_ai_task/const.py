@@ -1,13 +1,14 @@
 """Constants for the AI Task (DashScope) integration."""
 
 import logging
+from typing import Any
 
 from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.helpers import llm
 
 DOMAIN = "ha_ai_task"
 LOGGER = logging.getLogger(__package__)
-INTEGRATION_VERSION = "0.5.1"
+INTEGRATION_VERSION = "0.5.2"
 
 # Configuration keys
 CONF_API_KEY = "api_key"
@@ -129,6 +130,32 @@ def resolve_chat_model(model: str | None) -> str:
     if model and model in SUPPORTED_CHAT_MODELS:
         return model
     return RECOMMENDED_CHAT_MODEL
+
+
+def configured_chat_model(entry: Any) -> str:
+    """Return the chat model configured on subentries.
+
+    Subentries are authoritative once they carry a model selection; legacy
+    entry.data values are only a fallback for entries without subentry config.
+    """
+    subentries = [
+        subentry
+        for subentry in getattr(entry, "subentries", {}).values()
+        if subentry.subentry_type in ("conversation", "ai_task_data")
+    ]
+    for subentry in subentries:
+        custom_model = str(subentry.data.get(CONF_CUSTOM_CHAT_MODEL) or "").strip()
+        if custom_model:
+            return custom_model
+    for subentry in subentries:
+        model = subentry.data.get(CONF_CHAT_MODEL)
+        if model:
+            return resolve_chat_model(model)
+
+    custom_model = str(entry.data.get(CONF_CUSTOM_CHAT_MODEL) or "").strip()
+    if custom_model:
+        return custom_model
+    return resolve_chat_model(entry.data.get(CONF_CHAT_MODEL))
 
 
 # Response modes

@@ -18,10 +18,18 @@
       },
       "reconfigure": {
         "title": "Reconfigure AI Task",
-        "description": "Configure the Bailian workspace used by the decision model.",
+        "description": "Configure the API key and Bailian workspace used by the integration.",
         "data": {
           "workspace_id": "Bailian Workspace ID",
-          "decision_region": "Decision Model Region"
+          "decision_region": "Decision Model Region",
+          "api_key": "API Key (leave blank to keep current)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate AI Task",
+        "description": "Enter a new DashScope API key to reconnect.",
+        "data": {
+          "api_key": "API Key"
         }
       }
     },
@@ -31,7 +39,8 @@
       "unknown": "Unknown error occurred. Please try again."
     },
     "abort": {
-      "already_configured": "Service is already configured"
+      "already_configured": "Service is already configured",
+      "reauth_successful": "Re-authentication successful"
     }
   },
   "config_subentries": {

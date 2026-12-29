@@ -33,7 +33,7 @@ from .const import (
     RECOMMENDED_AI_TASK_OPTIONS,
     RECOMMENDED_CONVERSATION_OPTIONS,
     TIMEOUT_SECONDS,
-    resolve_chat_model,
+    configured_chat_model,
 )
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -64,7 +64,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AITaskConfigEntry) -> bo
         await _test_api_connection(
             session,
             entry.data[CONF_API_KEY],
-            _configured_chat_model(entry),
+            configured_chat_model(entry),
         )
     except Exception:
         await session.close()
@@ -173,29 +173,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: AITaskConfigEntry) -> b
         await session.close()
 
     return unload_ok
-
-
-def _configured_chat_model(entry: AITaskConfigEntry) -> str:
-    """Return the configured chat model, preferring custom models."""
-    for subentry in entry.subentries.values():
-        if subentry.subentry_type not in ("conversation", "ai_task_data"):
-            continue
-        custom_model = str(subentry.data.get(CONF_CUSTOM_CHAT_MODEL) or "").strip()
-        if custom_model:
-            return custom_model
-
-    custom_model = str(entry.data.get(CONF_CUSTOM_CHAT_MODEL) or "").strip()
-    if custom_model:
-        return custom_model
-
-    for subentry in entry.subentries.values():
-        if subentry.subentry_type not in ("conversation", "ai_task_data"):
-            continue
-        model = subentry.data.get(CONF_CHAT_MODEL)
-        if model:
-            return resolve_chat_model(model)
-
-    return resolve_chat_model(entry.data.get(CONF_CHAT_MODEL))
 
 
 async def _test_api_connection(

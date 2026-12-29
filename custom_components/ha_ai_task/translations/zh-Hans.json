@@ -18,10 +18,18 @@
       },
       "reconfigure": {
         "title": "重新配置 AI Task",
-        "description": "配置决策模型使用的百炼业务空间。",
+        "description": "配置集成的 API Key 和百炼业务空间。",
         "data": {
           "workspace_id": "百炼业务空间 ID",
-          "decision_region": "决策模型地域"
+          "decision_region": "决策模型地域",
+          "api_key": "API Key（留空则保留当前 Key）"
+        }
+      },
+      "reauth_confirm": {
+        "title": "重新认证 AI Task",
+        "description": "输入新的 DashScope API Key 以重新连接。",
+        "data": {
+          "api_key": "API Key"
         }
       }
     },
@@ -31,7 +39,8 @@
       "unknown": "未知错误。请重试。"
     },
     "abort": {
-      "already_configured": "服务已经配置"
+      "already_configured": "服务已经配置",
+      "reauth_successful": "重新认证成功"
     }
   },
   "config_subentries": {
