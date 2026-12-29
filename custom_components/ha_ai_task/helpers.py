@@ -283,30 +283,6 @@ class DashScopeAPIClient:
         except json.JSONDecodeError as err:
             LOGGER.error("Failed to decode DashScope decision response: %s", err)
             raise HomeAssistantError(ERROR_INVALID_RESPONSE) from err
-
-
-def format_messages_for_dashscope(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Format messages for DashScope compatible-mode API."""
-    formatted = []
-
-    for message in messages:
-        role = message.get("role", "user")
-        content = message.get("content", "")
-
-        if isinstance(content, list):
-            formatted.append({
-                "role": role,
-                "content": content
-            })
-        else:
-            formatted.append({
-                "role": role,
-                "content": str(content)
-            })
-
-    return formatted
-
-
 async def file_to_data_uri(file_path: str, mime_type: str | None = None) -> str:
     """Read a local file and convert to a base64 data URI.
 

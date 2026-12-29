@@ -11,7 +11,9 @@
           "temperature": "Temperature (0.0-2.0)",
           "max_tokens": "Max Tokens (1-8192)",
           "workspace_id": "Bailian Workspace ID (optional, for decision model)",
-          "decision_region": "Decision Model Region"
+          "decision_region": "Decision Model Region",
+          "custom_chat_model": "Custom Chat Model",
+          "custom_image_model": "Custom Image Model"
         }
       },
       "reconfigure": {
@@ -49,7 +51,10 @@
             "image_model": "Image Model",
             "temperature": "Temperature",
             "top_p": "Top P",
-            "max_tokens": "Max Tokens"
+            "max_tokens": "Max Tokens",
+            "response_mode": "Response Mode",
+            "custom_chat_model": "Custom Chat Model",
+            "custom_image_model": "Custom Image Model"
           }
         }
       },
@@ -74,53 +79,16 @@
             "image_model": "Image Model",
             "temperature": "Temperature",
             "top_p": "Top P",
-            "max_tokens": "Max Tokens"
+            "max_tokens": "Max Tokens",
+            "response_mode": "Response Mode",
+            "custom_chat_model": "Custom Chat Model",
+            "custom_image_model": "Custom Image Model"
           }
         }
       },
       "abort": {
         "entry_not_loaded": "Cannot add things while the configuration is disabled.",
         "reconfigure_successful": "Reconfiguration successful"
-      }
-    }
-  },
-  "options": {
-    "step": {
-      "init": {
-        "title": "AI Task Options",
-        "description": "Configure the options for AI Task.",
-        "data": {
-          "prompt": "System Prompt",
-          "llm_hass_api": "Control Home Assistant",
-          "chat_model": "Chat Model",
-          "image_model": "Image Model",
-          "temperature": "Temperature",
-          "top_p": "Top P",
-          "max_tokens": "Max Tokens"
-        }
-      }
-    }
-  },
-  "entity": {
-    "conversation": {
-      "generate_content": {
-        "name": "Generate content"
-      }
-    }
-  },
-  "services": {
-    "generate_content": {
-      "name": "Generate content",
-      "description": "Generate content using AI Task.",
-      "fields": {
-        "prompt": {
-          "name": "Prompt",
-          "description": "The prompt to generate content from."
-        },
-        "model": {
-          "name": "Model",
-          "description": "The model to use for generation."
-        }
       }
     }
   }

@@ -12,7 +12,6 @@ from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowResult,
     ConfigSubentryFlow,
-    OptionsFlow,
     SubentryFlowResult,
 )
 from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API
@@ -87,7 +86,10 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
             # Test API connection with the selected model. resolve_chat_model()
             # falls back to the recommended model when a stale/retired model was
             # stored, so the connectivity test can never probe a dead model.
-            test_model = resolve_chat_model(data.get(CONF_CHAT_MODEL))
+            custom_chat_model = str(data.get(CONF_CUSTOM_CHAT_MODEL) or "").strip()
+            test_model = custom_chat_model or resolve_chat_model(
+                data.get(CONF_CHAT_MODEL)
+            )
             client = DashScopeAPIClient(session, data[CONF_API_KEY])
 
             await client.generate_text(
@@ -183,6 +185,26 @@ class AITaskConfigFlow(ConfigFlow, domain=DOMAIN):
                 LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
             else:
+                conversation_data = dict(RECOMMENDED_CONVERSATION_OPTIONS)
+                ai_task_data = dict(RECOMMENDED_AI_TASK_OPTIONS)
+
+                # Carry the model/parameter choices from the initial form into
+                # the subentries; entities read their options only from there.
+                for key in (
+                    CONF_CHAT_MODEL,
+                    CONF_CUSTOM_CHAT_MODEL,
+                    CONF_TEMPERATURE,
+                    CONF_MAX_TOKENS,
+                ):
+                    value = user_input.get(key)
+                    if value not in (None, ""):
+                        conversation_data[key] = value
+                        ai_task_data[key] = value
+                for key in (CONF_IMAGE_MODEL, CONF_CUSTOM_IMAGE_MODEL):
+                    value = user_input.get(key)
+                    if value not in (None, ""):
+                        ai_task_data[key] = value
+
                 # Create entry with subentries for both conversation and ai_task
                 return self.async_create_entry(
                     title=info["title"],
@@ -190,13 +212,13 @@ class AITaskConfigFlow(ConfigFlow, domain=DOMAIN):
                     subentries=[
                         {
                             "subentry_type": "conversation",
-                            "data": RECOMMENDED_CONVERSATION_OPTIONS,
+                            "data": conversation_data,
                             "title": DEFAULT_CONVERSATION_NAME,
                             "unique_id": None,
                         },
                         {
                             "subentry_type": "ai_task_data",
-                            "data": RECOMMENDED_AI_TASK_OPTIONS,
+                            "data": ai_task_data,
                             "title": DEFAULT_AI_TASK_NAME,
                             "unique_id": None,
                         },
@@ -364,8 +386,13 @@ class AITaskSubentryFlowHandler(ConfigSubentryFlow):
                 if self.source == "user":
                     # Creating new subentry
                     LOGGER.debug("Creating new subentry with data: %s", user_input)
+                    title = (
+                        DEFAULT_CONVERSATION_NAME
+                        if self._subentry_type == "conversation"
+                        else DEFAULT_AI_TASK_NAME
+                    )
                     return self.async_create_entry(
-                        title=f"{DEFAULT_AI_TASK_NAME}",
+                        title=title,
                         data=user_input,
                     )
                 else:
@@ -491,113 +518,3 @@ class AITaskSubentryFlowHandler(ConfigSubentryFlow):
         """Handle reconfigure step."""
         return await self.async_step_set_options(user_input)
 
-    @staticmethod
-    @callback
-    def async_get_options_flow(
-        config_entry: ConfigEntry,
-    ) -> AITaskOptionsFlow:
-        """Create the options flow."""
-        return AITaskOptionsFlow(config_entry)
-
-
-class AITaskOptionsFlow(OptionsFlow):
-    """AI Task config flow options handler."""
-
-    async def async_step_init(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Manage the options."""
-        if user_input is not None:
-            # Handle LLM_HASS_API - remove if empty
-            if not user_input.get(CONF_LLM_HASS_API):
-                user_input.pop(CONF_LLM_HASS_API, None)
-            return self.async_create_entry(title="", data=user_input)
-
-        # Use self._get_entry() to access config_entry (new method)
-        options = self._get_entry().options
-
-        # Get available LLM APIs
-        hass_apis = [
-            {"label": api.name, "value": api.id}
-            for api in llm.async_get_apis(self.hass)
-        ]
-
-        # Get suggested values for LLM_HASS_API
-        suggested_llm_apis = options.get(CONF_LLM_HASS_API)
-        if isinstance(suggested_llm_apis, str):
-            suggested_llm_apis = [suggested_llm_apis]
-
-        return self.async_show_form(
-            step_id="init",
-            data_schema=vol.Schema(
-                {
-                    vol.Optional(
-                        CONF_PROMPT,
-                        description={
-                            "suggested_value": options.get(CONF_PROMPT, DEFAULT_PROMPT)
-                        },
-                    ): TemplateSelector(),
-                    vol.Optional(
-                        CONF_LLM_HASS_API,
-                        description={"suggested_value": suggested_llm_apis},
-                    ): SelectSelector(
-                        SelectSelectorConfig(options=hass_apis, multiple=True)
-                    ),
-                    vol.Optional(
-                        CONF_RESPONSE_MODE,
-                        default=options.get(CONF_RESPONSE_MODE, DEFAULT_RESPONSE_MODE),
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=[
-                                {"label": "友好模式（推荐）", "value": "friendly"},
-                                {"label": "静音模式", "value": "silent"},
-                                {"label": "简单确认", "value": "simple"},
-                            ],
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                    vol.Optional(
-                        CONF_CHAT_MODEL,
-                        default=resolve_chat_model(options.get(CONF_CHAT_MODEL)),
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=SUPPORTED_CHAT_MODELS,
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                    vol.Optional(
-                        CONF_CUSTOM_CHAT_MODEL,
-                        description={"suggested_value": options.get(CONF_CUSTOM_CHAT_MODEL, "")},
-                    ): TextSelector(
-                        TextSelectorConfig(type=TextSelectorType.TEXT)
-                    ),
-                    vol.Optional(
-                        CONF_IMAGE_MODEL,
-                        default=options.get(CONF_IMAGE_MODEL, RECOMMENDED_IMAGE_MODEL),
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=SUPPORTED_IMAGE_MODELS,
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                    vol.Optional(
-                        CONF_CUSTOM_IMAGE_MODEL,
-                        description={"suggested_value": options.get(CONF_CUSTOM_IMAGE_MODEL, "")},
-                    ): TextSelector(
-                        TextSelectorConfig(type=TextSelectorType.TEXT)
-                    ),
-                    vol.Optional(
-                        CONF_TEMPERATURE,
-                        default=options.get(CONF_TEMPERATURE, DEFAULT_TEMPERATURE),
-                    ): vol.All(vol.Coerce(float), vol.Range(min=0, max=2)),
-                    vol.Optional(
-                        CONF_TOP_P,
-                        default=options.get(CONF_TOP_P, DEFAULT_TOP_P),
-                    ): vol.All(vol.Coerce(float), vol.Range(min=0, max=1)),
-                    vol.Optional(
-                        CONF_MAX_TOKENS,
-                        default=options.get(CONF_MAX_TOKENS, DEFAULT_MAX_TOKENS),
-                    ): vol.All(vol.Coerce(int), vol.Range(min=1, max=8192)),
-                }
-            ),
-        )

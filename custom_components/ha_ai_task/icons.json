@@ -5,9 +5,6 @@
     },
     "generate_image": {
       "service": "mdi:image-outline"
-    },
-    "generate_content": {
-      "service": "mdi:brain"
     }
   }
 }

@@ -28,36 +28,76 @@ from .entity import AITaskLLMBaseEntity
 def is_service_call(user_input: str) -> bool:
     """Check if user input is a simple service call (Layer 1 detection).
 
-    Returns True if the input contains control keywords that suggest
-    a direct device control command, allowing for fast execution without LLM.
+    Layer 1 is deliberately conservative: it only accepts a small set of
+    unambiguous imperative device commands. Anything complex, negated or
+    interrogative is left to the LLM / HA native intents.
     """
-    if not user_input:
-        return False
+    return _detect_action(user_input) is not None
 
-    patterns = {
-        "control": ["让", "请", "帮我", "麻烦", "把", "将", "计时", "要", "想",
-                   "希望", "需要", "能否", "能不能", "可不可以", "可以", "帮忙",
-                   "给我", "替我", "为我", "我要", "我想", "我希望"],
-        "action": {
-            "turn_on": ["打开", "开启", "启动", "激活", "运行", "执行"],
-            "turn_off": ["关闭", "关掉", "停止"],
-            "toggle": ["切换"],
-            "press": ["按", "按下", "点击"],
-            "select": ["选择", "下一个", "上一个", "第一个", "最后一个", "上1个", "下1个"],
-            "trigger": ["触发", "调用"],
-            "number": ["数字", "数值"],
-            "media": ["暂停", "继续播放", "停止", "下一首", "下一曲", "下一个",
-                     "切歌", "换歌", "上一首", "上一曲", "上一个", "返回上一首",
-                     "上1首", "上1曲", "上1个", "下1首", "下1曲", "下1个", "音量"]
-        }
-    }
 
-    # Check if any control keyword or action keyword is present
-    return bool(
-        any(k in user_input for k in patterns["control"]) or
-        any(k in user_input for action in patterns["action"].values()
-            for k in (action if isinstance(action, list) else []))
-    )
+# Full action words only. Never include single-character "开"/"关": they occur
+# inside ordinary words such as "开关"/"开心" and caused false device control.
+_ACTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("turn_off", ("关闭", "关掉", "停止")),
+    ("turn_on", ("打开", "开启", "启动", "激活", "运行", "执行")),
+    ("toggle", ("切换",)),
+    ("press", ("按下", "点击")),
+    (
+        "media",
+        (
+            "暂停",
+            "继续播放",
+            "下一首",
+            "下一曲",
+            "切歌",
+            "换歌",
+            "上一首",
+            "上一曲",
+            "音量",
+        ),
+    ),
+)
+
+_NEGATION_RE = re.compile(r"不要|不用|不|别|勿|没|未|谁让")
+_QUESTION_RE = re.compile(
+    r"吗|呢|[？?]|是不是|是否|有没有|能不能|可不可以|怎么|为什么|什么|哪"
+)
+_MULTI_ENTITY_RE = re.compile(r"所有|全部|每个|各个")
+_POLITE_WORDS = ("请", "麻烦", "帮我", "帮忙", "替我", "给我", "把", "将", "一下")
+
+
+def _detect_action(user_input: str) -> Optional[tuple[str, str]]:
+    """Return (service, matched_action_word) for a simple command."""
+    text = (user_input or "").strip()
+    if not text:
+        return None
+    if _NEGATION_RE.search(text) or _QUESTION_RE.search(text):
+        return None
+    if _MULTI_ENTITY_RE.search(text):
+        return None
+
+    for service, keywords in _ACTIONS:
+        for keyword in keywords:
+            if keyword in text:
+                return service, keyword
+    return None
+
+
+def _normalize_name(value: object) -> str:
+    """Normalize an entity name for exact, punctuation-insensitive matching."""
+    if not value:
+        return ""
+    text = str(value).lower()
+    text = re.sub(r"[\s_\-·.,，。！？!?、:：]+", "", text)
+    return text.replace("的", "")
+
+
+def _clean_entity_text(user_input: str, action_word: str) -> str:
+    """Remove the action and polite filler, leaving the entity phrase."""
+    text = user_input.replace(action_word, " ", 1)
+    for word in _POLITE_WORDS:
+        text = text.replace(word, " ")
+    return text.strip()
 
 
 def extract_service_info(user_input: str, hass: HomeAssistant) -> Optional[dict[str, Any]]:
@@ -72,100 +112,68 @@ def extract_service_info(user_input: str, hass: HomeAssistant) -> Optional[dict[
     """
 
     def find_entity(domain: str, text: str) -> Optional[str]:
-        """Find entity by friendly_name, entity_id, or alias."""
-        text = text.lower()
+        """Find a single entity whose name/alias exactly matches text."""
+        target = _normalize_name(text)
+        if not target:
+            return None
 
-        # First pass: check friendly_name and entity_id
+        matches: set[str] = set()
+        ent_reg = entity_registry.async_get(hass)
         for entity_id in hass.states.async_entity_ids(domain):
             state = hass.states.get(entity_id)
             if not state:
                 continue
 
-            friendly_name = state.attributes.get("friendly_name", "").lower()
-            entity_name = entity_id.split(".")[1].lower()
-
-            if text in entity_name or text in friendly_name or \
-               entity_name in text or friendly_name in text:
-                return entity_id
-
-        # Second pass: check aliases
-        ent_reg = entity_registry.async_get(hass)
-        for entity_id in hass.states.async_entity_ids(domain):
+            names = {
+                _normalize_name(state.attributes.get("friendly_name", "")),
+                _normalize_name(entity_id.split(".", 1)[1]),
+            }
             reg_entity = ent_reg.async_get(entity_id)
             if reg_entity and hasattr(reg_entity, "aliases") and reg_entity.aliases:
-                for alias in reg_entity.aliases:
-                    if text in alias.lower() or alias.lower() in text:
-                        return entity_id
+                names.update(_normalize_name(alias) for alias in reg_entity.aliases)
+            if target in names:
+                matches.add(entity_id)
 
+        # Ambiguous names must fall back to the LLM instead of guessing.
+        if len(matches) == 1:
+            return next(iter(matches))
         return None
 
-    # Detect turn on/off actions
-    if any(k in user_input for k in ["打开", "开启", "启动", "开", "turn_on"]):
-        # Extract entity name (simplified version)
-        # Try to find domain hints
-        domains_to_try = []
+    action = _detect_action(user_input)
+    if action is None:
+        return None
+    service, action_word = action
+    if service not in {"turn_on", "turn_off", "toggle"}:
+        return None
 
-        if any(k in user_input for k in ["灯", "light"]):
-            domains_to_try.append("light")
-        if any(k in user_input for k in ["空调", "climate", "ac"]):
-            domains_to_try.append("climate")
-        if any(k in user_input for k in ["开关", "switch"]):
-            domains_to_try.append("switch")
-        if any(k in user_input for k in ["风扇", "fan"]):
-            domains_to_try.append("fan")
+    # Try domain hints before the common domains.
+    domains_to_try: list[str] = []
 
-        # If no domain hint, try common domains
-        if not domains_to_try:
-            domains_to_try = ["light", "switch", "climate", "fan", "cover"]
+    if any(k in user_input for k in ["灯", "light"]):
+        domains_to_try.append("light")
+    if any(k in user_input for k in ["空调", "climate", "ac"]):
+        domains_to_try.append("climate")
+    if any(k in user_input for k in ["开关", "switch"]):
+        domains_to_try.append("switch")
+    if any(k in user_input for k in ["风扇", "fan"]):
+        domains_to_try.append("fan")
 
-        # Extract potential entity name (remove action keywords)
-        cleaned_input = user_input
-        for keyword in ["打开", "开启", "启动", "请", "帮我", "麻烦", "把", "将", "开"]:
-            cleaned_input = cleaned_input.replace(keyword, " ")
-        cleaned_input = cleaned_input.strip()
+    for domain in ("light", "switch", "climate", "fan", "cover"):
+        if domain not in domains_to_try:
+            domains_to_try.append(domain)
 
-        # Try to find entity
-        for domain in domains_to_try:
-            entity_id = find_entity(domain, cleaned_input)
-            if entity_id:
-                return {
-                    "domain": domain,
-                    "service": "turn_on",
-                    "data": {"entity_id": entity_id}
-                }
+    cleaned_input = _clean_entity_text(user_input, action_word)
 
-    elif any(k in user_input for k in ["关闭", "关掉", "停止", "关", "turn_off"]):
-        # Similar logic for turn_off
-        domains_to_try = []
+    for domain in domains_to_try:
+        entity_id = find_entity(domain, cleaned_input)
+        if entity_id:
+            return {
+                "domain": domain,
+                "service": service,
+                "data": {"entity_id": entity_id},
+            }
 
-        if any(k in user_input for k in ["灯", "light"]):
-            domains_to_try.append("light")
-        if any(k in user_input for k in ["空调", "climate", "ac"]):
-            domains_to_try.append("climate")
-        if any(k in user_input for k in ["开关", "switch"]):
-            domains_to_try.append("switch")
-        if any(k in user_input for k in ["风扇", "fan"]):
-            domains_to_try.append("fan")
-
-        if not domains_to_try:
-            domains_to_try = ["light", "switch", "climate", "fan", "cover"]
-
-        cleaned_input = user_input
-        for keyword in ["关闭", "关掉", "停止", "请", "帮我", "麻烦", "把", "将", "关"]:
-            cleaned_input = cleaned_input.replace(keyword, " ")
-        cleaned_input = cleaned_input.strip()
-
-        for domain in domains_to_try:
-            entity_id = find_entity(domain, cleaned_input)
-            if entity_id:
-                return {
-                    "domain": domain,
-                    "service": "turn_off",
-                    "data": {"entity_id": entity_id}
-                }
-
-    # More complex patterns can be added here
-    # For now, return None to fall back to LLM
+    # No exact unambiguous match: fall back to the LLM / native intents.
     return None
 
 
@@ -187,7 +195,6 @@ async def async_setup_entry(
 
 class AITaskConversationEntity(
     conversation.ConversationEntity,
-    conversation.AbstractConversationAgent,
     AITaskLLMBaseEntity,
 ):
     """AI Task conversation agent."""
@@ -206,16 +213,6 @@ class AITaskConversationEntity(
     def supported_languages(self) -> list[str] | Literal["*"]:
         """Return a list of supported languages."""
         return MATCH_ALL
-
-    async def async_added_to_hass(self) -> None:
-        """When entity is added to Home Assistant."""
-        await super().async_added_to_hass()
-        conversation.async_set_agent(self.hass, self.entry, self)
-
-    async def async_will_remove_from_hass(self) -> None:
-        """When entity will be removed from Home Assistant."""
-        conversation.async_unset_agent(self.hass, self.entry)
-        await super().async_will_remove_from_hass()
 
     async def _async_handle_message(
         self,

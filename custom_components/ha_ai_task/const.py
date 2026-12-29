@@ -7,10 +7,10 @@ from homeassistant.helpers import llm
 
 DOMAIN = "ha_ai_task"
 LOGGER = logging.getLogger(__package__)
+INTEGRATION_VERSION = "0.5.1"
 
 # Configuration keys
 CONF_API_KEY = "api_key"
-CONF_MODEL_ID = "model_id"
 CONF_PROMPT = "prompt"
 CONF_TEMPERATURE = "temperature"
 CONF_TOP_P = "top_p"
@@ -88,10 +88,6 @@ SUPPORTED_IMAGE_MODELS = [
     "qwen-image-2.0-pro",
 ]
 
-IMAGE_EDITING_MODELS = [
-    "qwen-image-2.0-pro",
-]
-
 # Recommended models
 RECOMMENDED_CHAT_MODEL = "qwen3.6-flash"
 RECOMMENDED_IMAGE_MODEL = "qwen-image-2.0-pro"
@@ -135,10 +131,6 @@ def resolve_chat_model(model: str | None) -> str:
     return RECOMMENDED_CHAT_MODEL
 
 
-# Task polling settings
-TASK_POLL_INTERVAL = 2
-TASK_MAX_WAIT_TIME = 300
-
 # Response modes
 RESPONSE_MODE_FRIENDLY = "friendly"
 RESPONSE_MODE_SILENT = "silent"
@@ -171,7 +163,5 @@ RECOMMENDED_AI_TASK_OPTIONS = {
 TIMEOUT_SECONDS = 60
 
 # Error messages
-ERROR_API_KEY_REQUIRED = "API key is required"
-ERROR_MODEL_NOT_SUPPORTED = "Model not supported"
 ERROR_GETTING_RESPONSE = "Error getting response from AI API"
 ERROR_INVALID_RESPONSE = "Invalid response from AI API"

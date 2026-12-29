@@ -11,7 +11,9 @@
           "temperature": "温度 (0.0-2.0)",
           "max_tokens": "最大令牌数 (1-8192)",
           "workspace_id": "百炼业务空间 ID（可选，用于决策模型）",
-          "decision_region": "决策模型地域"
+          "decision_region": "决策模型地域",
+          "custom_chat_model": "自定义对话模型",
+          "custom_image_model": "自定义图像模型"
         }
       },
       "reconfigure": {
@@ -49,7 +51,10 @@
             "image_model": "图像模型",
             "temperature": "温度",
             "top_p": "Top P",
-            "max_tokens": "最大令牌数"
+            "max_tokens": "最大令牌数",
+            "response_mode": "响应模式",
+            "custom_chat_model": "自定义对话模型",
+            "custom_image_model": "自定义图像模型"
           }
         }
       },
@@ -74,53 +79,16 @@
             "image_model": "图像模型",
             "temperature": "温度",
             "top_p": "Top P",
-            "max_tokens": "最大令牌数"
+            "max_tokens": "最大令牌数",
+            "response_mode": "响应模式",
+            "custom_chat_model": "自定义对话模型",
+            "custom_image_model": "自定义图像模型"
           }
         }
       },
       "abort": {
         "entry_not_loaded": "配置禁用时无法添加内容。",
         "reconfigure_successful": "重新配置成功"
-      }
-    }
-  },
-  "options": {
-    "step": {
-      "init": {
-        "title": "AI Task 选项",
-        "description": "配置 AI Task 的选项",
-        "data": {
-          "prompt": "系统提示词",
-          "llm_hass_api": "控制 Home Assistant",
-          "chat_model": "对话模型",
-          "image_model": "图像模型",
-          "temperature": "温度",
-          "top_p": "Top P",
-          "max_tokens": "最大令牌数"
-        }
-      }
-    }
-  },
-  "entity": {
-    "conversation": {
-      "generate_content": {
-        "name": "生成内容"
-      }
-    }
-  },
-  "services": {
-    "generate_content": {
-      "name": "生成内容",
-      "description": "使用 AI Task 生成内容",
-      "fields": {
-        "prompt": {
-          "name": "提示词",
-          "description": "用于生成内容的提示词"
-        },
-        "model": {
-          "name": "模型",
-          "description": "用于生成的模型"
-        }
       }
     }
   }

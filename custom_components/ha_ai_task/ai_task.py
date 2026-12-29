@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import math
 import mimetypes
-
-import aiohttp
 from json import JSONDecodeError
 from typing import TYPE_CHECKING
 
@@ -17,7 +15,6 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.json import json_loads
 
 from .const import (
-    CONF_CHAT_MODEL,
     CONF_CUSTOM_IMAGE_MODEL,
     CONF_DECISION_REGION,
     CONF_IMAGE_MODEL,
@@ -27,7 +24,6 @@ from .const import (
     LOGGER,
     MAX_DECISION_IMAGES,
     MAX_DECISION_QUESTIONS,
-    RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_IMAGE_MODEL,
     SUPPORTED_DECISION_IMAGE_TYPES,
 )
@@ -321,6 +317,16 @@ class AITaskEntity(
                 data=text,
             )
 
+        # Be tolerant of models that wrap JSON in a markdown code fence.
+        text = text.strip()
+        if text.startswith("```"):
+            lines = text.splitlines()
+            if lines and lines[0].startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].strip() == "```":
+                lines = lines[:-1]
+            text = "\n".join(lines).strip()
+
         try:
             data = json_loads(text)
         except JSONDecodeError as err:
@@ -426,13 +432,14 @@ class AITaskEntity(
 
             # Download the first image
             image_url_result = image_urls[0]
-            async with aiohttp.ClientSession() as session:
-                async with session.get(image_url_result) as img_response:
-                    if img_response.status != 200:
-                        raise HomeAssistantError(f"Failed to download image: HTTP {img_response.status}")
+            async with self.session.get(image_url_result) as img_response:
+                if img_response.status != 200:
+                    raise HomeAssistantError(
+                        f"Failed to download image: HTTP {img_response.status}"
+                    )
 
-                    image_data = await img_response.read()
-                    content_type = img_response.headers.get("content-type", "image/png")
+                image_data = await img_response.read()
+                content_type = img_response.headers.get("content-type", "image/png")
 
             return ai_task.GenImageTaskResult(
                 conversation_id=chat_log.conversation_id,
@@ -442,6 +449,8 @@ class AITaskEntity(
                 revised_prompt=prompt,
             )
 
+        except HomeAssistantError:
+            raise
         except Exception as err:
             LOGGER.error("Error generating image: %s", err)
             raise HomeAssistantError(f"Error generating image: {err}") from err

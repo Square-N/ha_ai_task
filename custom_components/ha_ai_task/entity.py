@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from abc import abstractmethod
+import json
+import mimetypes
 from typing import Any
 
-import json
-
 import aiohttp
-import voluptuous as vol
 
 try:
     # Home Assistant >= 2026.9: core converts LLM tool schemas with probatio
@@ -25,7 +23,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import CONF_API_KEY
 from homeassistant.helpers import device_registry as dr, llm
 from homeassistant.helpers.entity import DeviceInfo
-from homeassistant.helpers.entity_platform import EntityPlatform
+from homeassistant.exceptions import HomeAssistantError
 
 from .const import (
     CONF_CHAT_MODEL,
@@ -39,10 +37,11 @@ from .const import (
     DEFAULT_TEMPERATURE,
     DEFAULT_TOP_P,
     DOMAIN,
+    INTEGRATION_VERSION,
     LOGGER,
     RECOMMENDED_CHAT_MODEL,
 )
-from .helpers import DashScopeAPIClient, format_messages_for_dashscope
+from .helpers import DashScopeAPIClient, file_to_data_uri
 
 ERROR_GETTING_RESPONSE = "Error getting response from AI API"
 
@@ -166,7 +165,7 @@ class AITaskBaseEntity:
             name=subentry.title,
             manufacturer="ha_ai_task",
             model="AI Task Integration",
-            sw_version="2.2.2",
+            sw_version=INTEGRATION_VERSION,
             entry_type=dr.DeviceEntryType.SERVICE,
         )
 
@@ -193,6 +192,11 @@ class AITaskBaseEntity:
     def _get_option(self, key: str, default: Any = None) -> Any:
         """Get option from subentry data."""
         return self.subentry.data.get(key, default)
+
+    @property
+    def agent_id(self) -> str:
+        """Return the conversation agent id used in chat log records."""
+        return getattr(self, "entity_id", None) or self.entry.entry_id
 
 
 class AITaskLLMBaseEntity(AITaskBaseEntity):
@@ -239,7 +243,9 @@ class AITaskLLMBaseEntity(AITaskBaseEntity):
             LOGGER.debug("Tool calling iteration %d/%d", iteration + 1, MAX_TOOL_ITERATIONS)
 
             # Prepare messages from chat_log
-            messages = self._prepare_messages_from_chat_log(chat_log, prompt, structure, custom_serializer)
+            messages = await self._async_prepare_messages_from_chat_log(
+                chat_log, prompt, structure, custom_serializer
+            )
 
             LOGGER.debug("Sending %d messages to AI API (iteration %d)", len(messages), iteration + 1)
             LOGGER.debug("Message roles: %s", [msg.get("role") for msg in messages])
@@ -260,7 +266,6 @@ class AITaskLLMBaseEntity(AITaskBaseEntity):
                 # Extract response
                 if "choices" not in response or not response["choices"]:
                     LOGGER.error("Empty response from AI API: %s", response)
-                    from homeassistant.exceptions import HomeAssistantError
                     raise HomeAssistantError(ERROR_GETTING_RESPONSE)
 
                 choice = response["choices"][0]
@@ -281,7 +286,7 @@ class AITaskLLMBaseEntity(AITaskBaseEntity):
                     )
                     # Treat as final response with empty content
                     assistant_content = conversation.AssistantContent(
-                        agent_id=self.entry.entry_id,
+                        agent_id=self.agent_id,
                         content="抱歉，我遇到了一个问题。请尝试切换到 qwen-plus 或 qwen3.6-flash 模型以获得更好的设备控制支持。"
                     )
                     chat_log.content.append(assistant_content)
@@ -296,25 +301,28 @@ class AITaskLLMBaseEntity(AITaskBaseEntity):
                         "Token limit may be insufficient for reasoning models. "
                         "Consider increasing max_tokens (current: %d).", max_tokens
                     )
-                    if content:
-                        # Content truncated but we got something useful
-                        assistant_content = conversation.AssistantContent(
-                            agent_id=self.entry.entry_id,
-                            content=content,
-                        )
-                        chat_log.content.append(assistant_content)
-                        break
                     if tool_calls:
-                        # Truncated mid-tool-call — try to use what we have
-                        LOGGER.warning("Truncated response has tool_calls, attempting to process")
+                        # Never execute a tool call whose arguments were cut off.
+                        LOGGER.warning(
+                            "Truncated response contains tool_calls; refusing to execute incomplete tool calls"
+                        )
+                        response_text = (
+                            "抱歉，响应因长度限制被截断，工具调用未执行。"
+                            "请在设置中增加 max_tokens 后重试。"
+                        )
+                    elif content:
+                        # Content truncated but we got something useful
+                        response_text = content
                     else:
                         # No content and no tool_calls — safe fallback
-                        assistant_content = conversation.AssistantContent(
-                            agent_id=self.entry.entry_id,
-                            content="抱歉，响应被截断了。请在设置中增加 max_tokens 后重试。",
-                        )
-                        chat_log.content.append(assistant_content)
-                        break
+                        response_text = "抱歉，响应被截断了。请在设置中增加 max_tokens 后重试。"
+
+                    assistant_content = conversation.AssistantContent(
+                        agent_id=self.agent_id,
+                        content=response_text,
+                    )
+                    chat_log.content.append(assistant_content)
+                    break
 
                 # Add assistant message to chat_log
                 if tool_calls:
@@ -323,19 +331,37 @@ class AITaskLLMBaseEntity(AITaskBaseEntity):
 
                     # Convert to HA ToolInput format
                     ha_tool_calls = []
+                    invalid_tool_call: str | None = None
                     for tool_call in tool_calls:
                         function = tool_call.get("function", {})
                         tool_name = function.get("name")
-                        tool_args = function.get("arguments", {})
+                        tool_args = function.get("arguments")
 
                         # Parse arguments if it's a string
                         if isinstance(tool_args, str):
-                            import json
-                            try:
-                                tool_args = json.loads(tool_args)
-                            except json.JSONDecodeError as err:
-                                LOGGER.error("Failed to parse tool arguments: %s", err)
+                            if tool_args.strip():
+                                try:
+                                    tool_args = json.loads(tool_args)
+                                except json.JSONDecodeError as err:
+                                    LOGGER.error(
+                                        "Failed to parse arguments for tool %s: %s",
+                                        tool_name,
+                                        err,
+                                    )
+                                    invalid_tool_call = tool_name or "unknown"
+                                    break
+                            else:
                                 tool_args = {}
+                        elif tool_args is None:
+                            tool_args = {}
+                        elif not isinstance(tool_args, dict):
+                            LOGGER.error(
+                                "Tool %s arguments are not a JSON object: %r",
+                                tool_name,
+                                tool_args,
+                            )
+                            invalid_tool_call = tool_name or "unknown"
+                            break
 
                         ha_tool_calls.append(
                             llm.ToolInput(
@@ -347,9 +373,21 @@ class AITaskLLMBaseEntity(AITaskBaseEntity):
                             )
                         )
 
+                    if invalid_tool_call:
+                        # Do not call HA tools with guessed/empty arguments.
+                        assistant_content = conversation.AssistantContent(
+                            agent_id=self.agent_id,
+                            content=(
+                                f"抱歉，模型返回的工具调用参数无效（{invalid_tool_call}），"
+                                "无法执行。请重试。"
+                            ),
+                        )
+                        chat_log.content.append(assistant_content)
+                        break
+
                     # Add assistant content with tool calls
                     assistant_content = conversation.AssistantContent(
-                        agent_id=self.entry.entry_id,
+                        agent_id=self.agent_id,
                         content=content or "",  # Content may be empty when calling tools
                         tool_calls=ha_tool_calls,
                     )
@@ -365,7 +403,7 @@ class AITaskLLMBaseEntity(AITaskBaseEntity):
                                 # HA 2026.10 renamed the field to `result` and it
                                 # expects an llm.ToolResult instance.
                                 tool_result_content = conversation.ToolResultContent(
-                                    agent_id=self.entry.entry_id,
+                                    agent_id=self.agent_id,
                                     tool_call_id=tool_call_input.id,
                                     tool_name=tool_call_input.tool_name,
                                     result=tool_result,
@@ -378,7 +416,7 @@ class AITaskLLMBaseEntity(AITaskBaseEntity):
                                 LOGGER.error("Error executing tool %s: %s", tool_call_input.tool_name, err)
                                 # Add error result with required parameters
                                 error_result = conversation.ToolResultContent(
-                                    agent_id=self.entry.entry_id,
+                                    agent_id=self.agent_id,
                                     tool_call_id=tool_call_input.id,
                                     tool_name=tool_call_input.tool_name,
                                     result=llm.ToolResult(data={"error": str(err)}, error=True),
@@ -392,7 +430,7 @@ class AITaskLLMBaseEntity(AITaskBaseEntity):
                     # No tool calls, final response
                     if content:
                         assistant_content = conversation.AssistantContent(
-                            agent_id=self.entry.entry_id,
+                            agent_id=self.agent_id,
                             content=content
                         )
                         chat_log.content.append(assistant_content)
@@ -400,7 +438,7 @@ class AITaskLLMBaseEntity(AITaskBaseEntity):
                     else:
                         LOGGER.warning("Empty content in final response, adding fallback")
                         assistant_content = conversation.AssistantContent(
-                            agent_id=self.entry.entry_id,
+                            agent_id=self.agent_id,
                             content="已处理完毕。",
                         )
                         chat_log.content.append(assistant_content)
@@ -413,7 +451,6 @@ class AITaskLLMBaseEntity(AITaskBaseEntity):
                 raise
             except Exception as err:
                 LOGGER.error("Error calling AI API (iteration %d): %s", iteration + 1, err, exc_info=True)
-                from homeassistant.exceptions import HomeAssistantError
                 raise HomeAssistantError(f"Error calling AI API: {err}") from err
 
         else:
@@ -431,12 +468,12 @@ class AITaskLLMBaseEntity(AITaskBaseEntity):
             )
             chat_log.content.append(
                 conversation.AssistantContent(
-                    agent_id=self.entry.entry_id,
+                    agent_id=self.agent_id,
                     content="已处理完毕。",
                 )
             )
 
-    def _prepare_messages_from_chat_log(
+    async def _async_prepare_messages_from_chat_log(
         self,
         chat_log: conversation.ChatLog,
         prompt: str | None,
@@ -463,20 +500,37 @@ class AITaskLLMBaseEntity(AITaskBaseEntity):
 
                     # Add image attachments
                     for attachment in content.attachments:
-                        import base64
+                        mime_type = (attachment.mime_type or "").strip().lower()
+                        if not mime_type:
+                            mime_type = (
+                                mimetypes.guess_type(str(attachment.path))[0] or ""
+                            )
+                        mime_type = mime_type.split(";", 1)[0].strip().lower()
+                        if mime_type == "image/jpg":
+                            mime_type = "image/jpeg"
+                        if not mime_type.startswith("image/"):
+                            LOGGER.debug(
+                                "Skipping non-image attachment %s (%s)",
+                                attachment.path,
+                                mime_type or "unknown mime type",
+                            )
+                            continue
+
                         try:
-                            with open(attachment.path, 'rb') as img_file:
-                                image_data = base64.b64encode(img_file.read()).decode('utf-8')
-                                message_content.append({
-                                    "type": "image_url",
-                                    "image_url": {
-                                        "url": f"data:{attachment.mime_type};base64,{image_data}"
-                                    }
-                                })
+                            data_uri = await file_to_data_uri(
+                                str(attachment.path), mime_type
+                            )
+                            message_content.append({
+                                "type": "image_url",
+                                "image_url": {"url": data_uri},
+                            })
                         except Exception as err:
                             LOGGER.error("Failed to read image %s: %s", attachment.path, err)
 
-                    messages.append({"role": "user", "content": message_content})
+                    if message_content:
+                        messages.append({"role": "user", "content": message_content})
+                    else:
+                        messages.append({"role": "user", "content": ""})
                 else:
                     # Simple text message
                     messages.append({"role": "user", "content": content.content})
@@ -540,36 +594,52 @@ class AITaskLLMBaseEntity(AITaskBaseEntity):
     def _format_structure_prompt(self, structure: dict[str, Any], custom_serializer: Any) -> str:
         """Format structure requirements into a prompt."""
         prompt_parts = [
-            "Please respond with a JSON object that matches the following structure:"
+            "Please respond with a JSON object that matches the following JSON Schema:"
         ]
+        schema: Any = None
 
         # Handle voluptuous/probatio Schema objects
         if hasattr(structure, 'schema'):
             # It's a Schema object - convert to an OpenAPI-ish dict
             try:
-                schema_dict = _sanitize_schema(
+                schema = _sanitize_schema(
                     convert_schema(structure, custom_serializer=custom_serializer)
                 )
             except Exception as err:
                 LOGGER.warning("Failed to convert schema: %s", err)
-                schema_dict = structure.schema if isinstance(structure.schema, dict) else {}
-
-            LOGGER.debug("Processing voluptuous Schema: %s", schema_dict)
-
-            for key, value in schema_dict.items():
-                field_name = str(key)
-                description = ""
-                if isinstance(value, dict) and "description" in value:
-                    description = value["description"]
-
-                field_desc = f"- {field_name}"
-                if description:
-                    field_desc += f": {description}"
-
-                prompt_parts.append(field_desc)
+                schema = structure.schema if isinstance(structure.schema, dict) else None
         elif isinstance(structure, dict):
-            # It's a regular dictionary
-            for field_name, field_info in structure.items():
+            schema = structure
+
+        LOGGER.debug("Formatting structure schema: %s", schema)
+
+        if isinstance(schema, dict) and (
+            "properties" in schema or schema.get("type") == "object"
+        ):
+            # OpenAPI / JSON Schema object: include the full schema so nested
+            # objects, types and required fields all reach the model.
+            prompt_parts.append(json.dumps(schema, ensure_ascii=False, indent=2))
+            properties = schema.get("properties")
+            required = set(schema.get("required") or [])
+            if isinstance(properties, dict) and properties:
+                prompt_parts.append("\nFields:")
+                for field_name, field_info in properties.items():
+                    info = field_info if isinstance(field_info, dict) else {}
+                    field_type = info.get("type", "any")
+                    if field_type == "array":
+                        items = info.get("items")
+                        if isinstance(items, dict) and items.get("type"):
+                            field_type = f"array<{items['type']}>"
+                    field_desc = f"- {field_name} ({field_type})"
+                    if field_name in required:
+                        field_desc += " [REQUIRED]"
+                    description = info.get("description")
+                    if description:
+                        field_desc += f": {description}"
+                    prompt_parts.append(field_desc)
+        elif isinstance(schema, dict):
+            # Legacy flat field map: {field: {"type": ..., "description": ...}}
+            for field_name, field_info in schema.items():
                 field_type = field_info.get("type", "string") if isinstance(field_info, dict) else "string"
                 description = field_info.get("description", "") if isinstance(field_info, dict) else str(field_info)
                 required = field_info.get("required", False) if isinstance(field_info, dict) else False
@@ -589,15 +659,3 @@ class AITaskLLMBaseEntity(AITaskBaseEntity):
         prompt_parts.append("\nRespond only with valid JSON, no additional text.")
 
         return "\n".join(prompt_parts)
-
-    def _extract_response_text(self, response: dict[str, Any]) -> str:
-        """Extract text content from AI API response."""
-        try:
-            if "choices" in response and response["choices"]:
-                choice = response["choices"][0]
-                if "message" in choice and "content" in choice["message"]:
-                    return choice["message"]["content"] or ""
-            return ""
-        except Exception as err:
-            LOGGER.error("Error extracting response text: %s", err)
-            return ""
