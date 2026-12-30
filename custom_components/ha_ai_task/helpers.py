@@ -7,12 +7,14 @@ import base64
 import json
 import re
 from typing import Any
+from urllib.parse import urlparse
 
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import (
     DECISION_ENDPOINT_TEMPLATE,
     DECISION_REGIONS,
+    DEFAULT_TTS_VOICE,
     ERROR_GETTING_RESPONSE,
     ERROR_INVALID_RESPONSE,
     LOGGER,
@@ -276,6 +278,230 @@ class DashScopeAPIClient:
         except json.JSONDecodeError as err:
             LOGGER.error("Failed to decode DashScope decision response: %s", err)
             raise HomeAssistantError(ERROR_INVALID_RESPONSE) from err
+
+    async def transcribe_audio(
+        self,
+        *,
+        model: str,
+        audio_data: bytes,
+        content_type: str = "audio/wav",
+        language: str | None = None,
+    ) -> str:
+        """Transcribe audio through compatible chat/completions input_audio."""
+        data_uri = (
+            f"data:{content_type};base64,"
+            f"{base64.b64encode(audio_data).decode('utf-8')}"
+        )
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "input_audio",
+                            "input_audio": {"data": data_uri},
+                        }
+                    ],
+                }
+            ],
+            "stream": False,
+        }
+        if language:
+            payload["asr_options"] = {"language": language.split("-", 1)[0]}
+
+        url = f"{self.compat_base}v1/chat/completions"
+        try:
+            async with self.session.post(
+                url, headers=self.headers, json=payload
+            ) as response:
+                if response.status != 200:
+                    error_text = (await response.text())[:300]
+                    LOGGER.error(
+                        "DashScope ASR API error: %s - %s",
+                        response.status,
+                        error_text,
+                    )
+                    raise HomeAssistantError(
+                        f"DashScope ASR API error: {response.status}"
+                    )
+                result = await response.json()
+        except aiohttp.ContentTypeError as err:
+            LOGGER.error("DashScope ASR response is not JSON: %s", err)
+            raise HomeAssistantError(ERROR_INVALID_RESPONSE) from err
+        except aiohttp.ClientError as err:
+            LOGGER.error("Network error calling DashScope ASR API: %s", err)
+            raise HomeAssistantError(ERROR_GETTING_RESPONSE) from err
+        except json.JSONDecodeError as err:
+            LOGGER.error("Failed to decode DashScope ASR response: %s", err)
+            raise HomeAssistantError(ERROR_INVALID_RESPONSE) from err
+
+        choices = result.get("choices") if isinstance(result, dict) else None
+        if not isinstance(choices, list) or not choices:
+            LOGGER.error("Invalid DashScope ASR response: %s", result)
+            raise HomeAssistantError(ERROR_INVALID_RESPONSE)
+        first_choice = choices[0]
+        if not isinstance(first_choice, dict):
+            raise HomeAssistantError(ERROR_INVALID_RESPONSE)
+        message = first_choice.get("message")
+        if not isinstance(message, dict):
+            message = {}
+        content = message.get("content")
+        if isinstance(content, list):
+            content = "".join(
+                str(part.get("text", ""))
+                for part in content
+                if isinstance(part, dict)
+            )
+        text = str(content or "").strip()
+        if not text:
+            raise HomeAssistantError("Empty transcription response")
+        return text
+
+    async def synthesize_speech(
+        self,
+        *,
+        model: str,
+        text: str,
+        voice: str | None = None,
+        language: str | None = None,
+    ) -> tuple[str, bytes]:
+        """Synthesize speech through Bailian's native TTS endpoints."""
+        lowered = model.casefold()
+        if "cosyvoice" in lowered:
+            if "v3.5" in lowered and not (voice or "").strip():
+                raise HomeAssistantError(
+                    "cosyvoice-v3.5 系列不支持系统音色，"
+                    "请在 tts_voice 中填写自定义音色 ID"
+                )
+            resolved_voice = (voice or "").strip() or DEFAULT_TTS_VOICE
+            url = f"{self.native_base}services/audio/tts/SpeechSynthesizer"
+            input_payload = {
+                "text": text,
+                "voice": resolved_voice,
+                "format": "mp3",
+                "sample_rate": 24000,
+            }
+            language_code = _language_code(language)
+            if language_code:
+                input_payload["language_hints"] = [language_code]
+            payload = {
+                "model": model,
+                "input": input_payload,
+            }
+        else:
+            resolved_voice = (voice or "").strip() or "Cherry"
+            url = (
+                f"{self.native_base}services/aigc/"
+                "multimodal-generation/generation"
+            )
+            payload = {
+                "model": model,
+                "input": {
+                    "text": text,
+                    "voice": resolved_voice,
+                    "language_type": _qwen_tts_language(language),
+                },
+            }
+
+        try:
+            async with self.session.post(
+                url, headers=self.headers, json=payload
+            ) as response:
+                if response.status != 200:
+                    error_text = (await response.text())[:300]
+                    LOGGER.error(
+                        "DashScope TTS API error: %s - %s",
+                        response.status,
+                        error_text,
+                    )
+                    raise HomeAssistantError(
+                        f"DashScope TTS API error: {response.status}"
+                    )
+                result = await response.json()
+        except aiohttp.ContentTypeError as err:
+            LOGGER.error("DashScope TTS response is not JSON: %s", err)
+            raise HomeAssistantError(ERROR_INVALID_RESPONSE) from err
+        except aiohttp.ClientError as err:
+            LOGGER.error("Network error calling DashScope TTS API: %s", err)
+            raise HomeAssistantError(ERROR_GETTING_RESPONSE) from err
+        except json.JSONDecodeError as err:
+            LOGGER.error("Failed to decode DashScope TTS response: %s", err)
+            raise HomeAssistantError(ERROR_INVALID_RESPONSE) from err
+
+        if not isinstance(result, dict):
+            LOGGER.error("Invalid DashScope TTS response: %s", result)
+            raise HomeAssistantError(ERROR_INVALID_RESPONSE)
+        output = result.get("output")
+        if not isinstance(output, dict):
+            output = {}
+        audio_info = output.get("audio")
+        if not isinstance(audio_info, dict):
+            raise HomeAssistantError(ERROR_INVALID_RESPONSE)
+
+        encoded = audio_info.get("data")
+        if isinstance(encoded, str) and encoded:
+            try:
+                return (
+                    "mp3" if "cosyvoice" in lowered else "wav",
+                    base64.b64decode(encoded),
+                )
+            except (ValueError, TypeError) as err:
+                raise HomeAssistantError(ERROR_INVALID_RESPONSE) from err
+
+        audio_url = audio_info.get("url")
+        if not isinstance(audio_url, str) or not audio_url:
+            LOGGER.error("DashScope TTS response has no audio URL: %s", result)
+            raise HomeAssistantError(ERROR_INVALID_RESPONSE)
+
+        try:
+            async with self.session.get(audio_url) as response:
+                if response.status != 200:
+                    raise HomeAssistantError(
+                        f"Failed to download synthesized audio: HTTP {response.status}"
+                    )
+                audio = await response.read()
+                content_type = response.headers.get("content-type", "")
+        except aiohttp.ClientError as err:
+            LOGGER.error("Network error downloading synthesized audio: %s", err)
+            raise HomeAssistantError(ERROR_GETTING_RESPONSE) from err
+        if not audio:
+            raise HomeAssistantError("Empty speech response")
+        return _audio_extension(audio_url, content_type), audio
+
+
+def _qwen_tts_language(language: str | None) -> str:
+    """Map a Home Assistant language code to Qwen-TTS language_type."""
+    return {
+        "zh-CN": "Chinese",
+        "en-US": "English",
+        "ja-JP": "Japanese",
+        "ko-KR": "Korean",
+    }.get((language or "").strip(), "Auto")
+
+
+def _language_code(language: str | None) -> str | None:
+    """Return a two-letter language hint for CosyVoice."""
+    code = (language or "").strip().lower().split("-", 1)[0]
+    return code if code in ("zh", "en", "ja", "ko") else None
+
+
+def _audio_extension(url: str, content_type: str) -> str:
+    """Pick the audio extension from the result URL or response MIME type."""
+    suffix = urlparse(url).path.rsplit(".", 1)[-1].lower()
+    if suffix in ("mp3", "wav", "pcm", "opus", "ogg"):
+        return suffix
+    mime = (content_type or "").split(";", 1)[0].strip().lower()
+    return {
+        "audio/mpeg": "mp3",
+        "audio/mp3": "mp3",
+        "audio/wav": "wav",
+        "audio/x-wav": "wav",
+        "audio/ogg": "ogg",
+        "audio/opus": "opus",
+    }.get(mime, "mp3")
+
+
 async def file_to_data_uri(file_path: str, mime_type: str | None = None) -> str:
     """Read a local file and convert to a base64 data URI.
 

@@ -3,17 +3,18 @@
     "step": {
       "user": {
         "title": "AI Task",
-        "description": "Configure your API key and model settings for AI Task integration.",
+        "description": "Configure your API key and model settings for AI Task integration. Model fields accept a selection or a manually typed model ID.",
         "data": {
           "api_key": "API Key",
           "chat_model": "Chat Model",
           "image_model": "Image Model",
+          "stt_model": "Speech-to-Text Model (optional)",
+          "tts_model": "Text-to-Speech Model (optional)",
+          "tts_voice": "TTS Voice (optional)",
           "temperature": "Temperature (0.0-2.0)",
           "max_tokens": "Max Tokens (1-8192)",
           "workspace_id": "Bailian Workspace ID (optional, for decision model)",
-          "decision_region": "Decision Model Region",
-          "custom_chat_model": "Custom Chat Model",
-          "custom_image_model": "Custom Image Model"
+          "decision_region": "Decision Model Region"
         }
       },
       "reconfigure": {
@@ -57,7 +58,6 @@
             "prompt": "System Prompt",
             "llm_hass_api": "Control Home Assistant",
             "chat_model": "Chat Model",
-            "custom_chat_model": "Custom Chat Model",
             "temperature": "Temperature",
             "top_p": "Top P",
             "max_tokens": "Max Tokens"
@@ -80,9 +80,10 @@
           "title": "Configure AI task",
           "data": {
             "chat_model": "Chat Model",
-            "custom_chat_model": "Custom Chat Model",
             "image_model": "Image Model",
-            "custom_image_model": "Custom Image Model",
+            "stt_model": "Speech-to-Text Model (optional)",
+            "tts_model": "Text-to-Speech Model (optional)",
+            "tts_voice": "TTS Voice (optional)",
             "temperature": "Temperature",
             "top_p": "Top P",
             "max_tokens": "Max Tokens"

@@ -374,7 +374,10 @@ class AITaskEntity(
             image_model = custom_image_model.strip()
             LOGGER.debug("Using custom image model: %s", image_model)
         else:
-            image_model = self._get_option(CONF_IMAGE_MODEL, RECOMMENDED_IMAGE_MODEL)
+            image_model = (
+                str(self._get_option(CONF_IMAGE_MODEL) or "").strip()
+                or RECOMMENDED_IMAGE_MODEL
+            )
             LOGGER.debug("Using predefined image model: %s", image_model)
 
         # Handle image source for editing models

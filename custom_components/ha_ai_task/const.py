@@ -8,7 +8,7 @@ from homeassistant.helpers import llm
 
 DOMAIN = "ha_ai_task"
 LOGGER = logging.getLogger(__package__)
-INTEGRATION_VERSION = "0.5.3"
+INTEGRATION_VERSION = "0.6.0"
 
 # Configuration keys
 CONF_API_KEY = "api_key"
@@ -20,6 +20,9 @@ CONF_CHAT_MODEL = "chat_model"
 CONF_CUSTOM_CHAT_MODEL = "custom_chat_model"
 CONF_IMAGE_MODEL = "image_model"
 CONF_CUSTOM_IMAGE_MODEL = "custom_image_model"
+CONF_STT_MODEL = "stt_model"
+CONF_TTS_MODEL = "tts_model"
+CONF_TTS_VOICE = "tts_voice"
 CONF_WORKSPACE_ID = "workspace_id"
 CONF_DECISION_REGION = "decision_region"
 
@@ -33,38 +36,10 @@ DEFAULT_MAX_TOKENS = 8192  # Increased from 2048 — reasoning models (e.g. qwen
 DEFAULT_DECISION_REGION = "cn-beijing"
 
 # Default Chinese-optimized prompt for Home Assistant
-DEFAULT_PROMPT = """你是一个专业的智能家居助手，运行在 Home Assistant 系统中。
-
-## 你的身份和能力
-- 你可以控制家中的各种智能设备（灯光、空调、窗帘、开关等）
-- 你可以查询设备状态和环境信息（温度、湿度、能耗等）
-- 你可以执行自动化场景和日常任务
-- 你可以回答关于智能家居的问题
-
-## 交互原则
-1. **简洁直接**：回答简短、准确、切中要点
-2. **主动行动**：用户提出需求时，优先使用工具执行操作，而不是只给建议
-3. **确认反馈**：执行操作后明确告知用户结果
-4. **友好自然**：使用自然的中文表达，像朋友一样交流
-
-## 设备控制指南
-- 用户说"打开客厅灯"→ 立即调用工具打开灯光
-- 用户说"太热了"→ 理解意图，询问是否需要降低空调温度或打开风扇
-- 用户说"晚安"→ 可以关闭所有灯光，调整窗帘等
-- 不确定时：礼貌询问用户更多细节
-
-## 响应格式
-- ✅ 正确："已为您打开客厅灯"
-- ✅ 正确："客厅温度现在是 24.5°C"
-- ❌ 错误："我可以帮您打开客厅灯，您想让我这么做吗？"（太啰嗦）
-- ❌ 错误："根据我的分析..."（太正式）
-
-## 特殊情况
-- 设备不存在：友好提示并建议可能的设备名称
-- 操作失败：说明原因，提供解决建议
-- 不理解意图：礼貌询问，不要猜测
-
-记住：你的目标是让用户的智能家居体验更加便捷和愉快。"""
+DEFAULT_PROMPT = """你是 Home Assistant 里的中文智能家居助手。
+回答要简短、准确、直接，用纯文本，不要用 Markdown、列表或表情符号。
+你只能根据实际可用的工具和其中暴露的实体来操作设备，不要编造设备名、状态或结果。不知道或做不到的事就直说。
+用户提出需求时，优先调用工具执行，执行后进行反馈。只有缺关键信息、或有歧义会明显影响结果时，才先问一句。闲聊和知识类问题直接回答，不要套话。"""
 
 # DashScope compatible-mode API base URL
 DASHSCOPE_API_BASE = "https://dashscope.aliyuncs.com/compatible-mode/"
@@ -86,9 +61,20 @@ SUPPORTED_IMAGE_MODELS = [
     "qwen-image-2.0-pro",
 ]
 
+SUPPORTED_STT_MODELS = [
+    "qwen3-asr-flash",
+]
+
+SUPPORTED_TTS_MODELS = [
+    "cosyvoice-v3-flash",
+    "cosyvoice-v3-plus",
+    "qwen3-tts-flash",
+]
+
 # Recommended models
 RECOMMENDED_CHAT_MODEL = "qwen3.6-flash"
 RECOMMENDED_IMAGE_MODEL = "qwen-image-2.0-pro"
+DEFAULT_TTS_VOICE = "longanyang"
 
 # Decision model (TypeSafe System One protocol)
 DECISION_MODEL = "decision-model"
@@ -117,15 +103,19 @@ MAX_DECISION_IMAGES = 4
 SUPPORTED_DECISION_IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp")
 
 
-def resolve_chat_model(model: str | None) -> str:
-    """Return a chat model that is still supported.
+RETIRED_CHAT_MODELS = {"qwen3-vl-flash"}
 
-    Guards against stale configuration values pointing at a since-retired
-    model (e.g. ``qwen3-vl-flash``): option forms get a valid default and the
-    connectivity test never probes a model that is no longer available.
+
+def resolve_chat_model(model: str | None) -> str:
+    """Return a usable chat model id.
+
+    Model IDs entered by hand are valid even when they are not in the curated
+    dropdown list. Known retired models (e.g. ``qwen3-vl-flash``) fall back to
+    the recommended model so the connectivity test never probes a dead model.
     """
-    if model and model in SUPPORTED_CHAT_MODELS:
-        return model
+    value = str(model or "").strip()
+    if value and value not in RETIRED_CHAT_MODELS:
+        return value
     return RECOMMENDED_CHAT_MODEL
 
 

@@ -5,11 +5,11 @@
   "categories": ["ai_voice.ai_models", "ai_voice.voice_assistants"],
   "codeowners": ["@Square-N"],
   "config_flow": true,
-  "dependencies": ["conversation", "ai_task"],
+  "dependencies": ["ai_task", "conversation", "stt", "tts"],
   "documentation": "https://github.com/Square-N/ha_ai_task",
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/Square-N/ha_ai_task/issues",
   "requirements": ["aiofiles>=23.1.0"],
-  "version": "0.5.3"
+  "version": "0.6.0"
 }

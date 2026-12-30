@@ -3,17 +3,18 @@
     "step": {
       "user": {
         "title": "AI Task",
-        "description": "配置您的 API Key 和模型设置",
+        "description": "配置您的 API Key 和模型设置；模型字段可下拉选择，也可直接输入模型 ID。",
         "data": {
           "api_key": "API Key",
           "chat_model": "对话模型",
           "image_model": "图像模型",
+          "stt_model": "语音转文字模型（可选）",
+          "tts_model": "文字转语音模型（可选）",
+          "tts_voice": "语音合成音色（可选）",
           "temperature": "温度 (0.0-2.0)",
           "max_tokens": "最大令牌数 (1-8192)",
           "workspace_id": "百炼业务空间 ID（可选，用于决策模型）",
-          "decision_region": "决策模型地域",
-          "custom_chat_model": "自定义对话模型",
-          "custom_image_model": "自定义图像模型"
+          "decision_region": "决策模型地域"
         }
       },
       "reconfigure": {
@@ -57,7 +58,6 @@
             "prompt": "系统提示词",
             "llm_hass_api": "控制 Home Assistant",
             "chat_model": "对话模型",
-            "custom_chat_model": "自定义对话模型",
             "temperature": "温度",
             "top_p": "Top P",
             "max_tokens": "最大令牌数"
@@ -80,9 +80,10 @@
           "title": "配置人工智能任务",
           "data": {
             "chat_model": "对话模型",
-            "custom_chat_model": "自定义对话模型",
             "image_model": "图像模型",
-            "custom_image_model": "自定义图像模型",
+            "stt_model": "语音转文字模型（可选）",
+            "tts_model": "文字转语音模型（可选）",
+            "tts_voice": "语音合成音色（可选）",
             "temperature": "温度",
             "top_p": "Top P",
             "max_tokens": "最大令牌数"

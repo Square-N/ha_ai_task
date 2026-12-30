@@ -6,20 +6,20 @@
 
 [![hacs_badge](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Square-N&repository=ha_ai_task&category=integration)
 
-接入阿里云百炼（DashScope）的 Home Assistant 自定义集成，提供 **Conversation（对话代理）** 与 **AI Task（智能任务）** 能力，支持中文智能家居控制、多轮对话与图像生成。
+接入阿里云百炼（DashScope）的 Home Assistant 自定义集成，提供 **Conversation（对话代理）**、**AI Task（智能任务）**、**STT（语音转文字）** 与 **TTS（文字转语音）** 能力。
 
-> Fork 自 [yanfeng17/yanfeng_ai_task](https://github.com/yanfeng17/yanfeng_ai_task)，已将模型平台替换为阿里云百炼（DashScope）兼容接口。
+> Fork 自 [yanfeng17/yanfeng_ai_task](https://github.com/yanfeng17/yanfeng_ai_task)，已将模型平台替换为阿里云百炼（DashScope）。语音平台结构参考了 [RockJesus/ha-ai](https://github.com/RockJesus/ha-ai)（MIT License，Copyright (c) 2026 RockJesus）。
 
 ## 主要特性
 
-- **对话代理（Conversation）**：接入 Home Assistant Assist，支持绑定设备控制 API（`Assist`）。本地快捷设备控制依赖 Assist 流水线中启用「优先在本地处理命令」。
-- **AI Task 实体**：支持在自动化或脚本中调用百炼文本与图像模型，支持自定义提示词与采样参数。
-- **决策模型（Decision）**：配置百炼业务空间 ID 后，现有 AI Task 实体同时支持 `ai_task.evaluate`，可对文本或图片做是非判断、多选一和有序评分，返回概率分布。
-- **内置常用百炼模型**：
+- **对话代理（Conversation）**：接入 Home Assistant Assist，支持绑定设备控制 API（`Assist`）。
+- **AI Task 实体**：支持在自动化或脚本中调用百炼文本与图像模型，支持 `ai_task.generate_data`、`ai_task.generate_image` 和 `ai_task.evaluate`。
+- **语音能力（STT / TTS）**：配置语音模型后，创建 STT/TTS 实体，支持 `zh-CN`、`en-US`、`ja-JP`、`ko-KR`。
+- **提供常用模型选择，并可自定义模型**：
   - 文本 / 多模态：`qwen3.6-flash`、`qwen3.7-flash`、`qwen3.8-flash`、`qwen-plus`、`qwen-max`
   - 图像：`qwen-image-2.0-pro`
-  - 同时支持手动输入自定义模型名称。
-- **标准 AI Task 服务**：使用 Home Assistant 自带的 `ai_task.generate_data`、`ai_task.generate_image` 和 `ai_task.evaluate`。
+  - 语音识别：`qwen3-asr-flash`
+  - 语音合成：`cosyvoice-v3-flash`（默认音色 `longanyang`）、`cosyvoice-v3-plus`、`qwen3-tts-flash`（默认音色 `Cherry`）
 
 ## 安装
 
@@ -42,12 +42,11 @@
 ## 配置
 
 1. 前往 **设置 → 设备与服务 → 添加集成 → 搜索 `AI Task (DashScope)`**。
-2. 填写阿里云百炼（DashScope）API Key，选择默认对话模型、图像模型及采样参数（Temperature、Max Tokens）。如需使用决策模型，填写百炼业务空间 ID 并选择地域；也可以稍后在集成条目上通过“重新配置”补充。
-3. 添加完成后，可在条目下的 **AI Conversation** / **AI Task** 子条目中分别调整提示词（Prompt）、绑定的 Home Assistant API 与模型参数。
+2. 填写阿里云百炼（DashScope）API Key，选择默认对话模型、图像模型、可选的 STT / TTS 模型及采样参数（Temperature、Max Tokens）。如需使用决策模型，填写百炼业务空间 ID 并选择地域；也可以稍后在集成条目上通过“重新配置”补充。
+3. 添加完成后，可在条目下的 **AI Conversation** / **AI Task** 子条目中分别调整提示词（Prompt）、绑定的 Home Assistant API、模型参数与语音模型。
 
 ## 兼容性
 
-- **0.5.3+**：移除本地 Layer 1 意图识别，本地快捷设备控制交由 Home Assistant Assist 流水线处理
 - **0.5.0+**：适配 Home Assistant **2026.11+**（新增决策模型 / `ai_task.evaluate`）
 - **0.4.1**：适配 Home Assistant **2026.10+**
 - **0.4.0**：适配 Home Assistant **2026.9**

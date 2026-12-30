@@ -218,7 +218,10 @@ class AITaskLLMBaseEntity(AITaskBaseEntity):
             model = custom_model.strip()
             LOGGER.debug("Using custom chat model: %s", model)
         else:
-            model = self._get_option(CONF_CHAT_MODEL, RECOMMENDED_CHAT_MODEL)
+            model = (
+                str(self._get_option(CONF_CHAT_MODEL) or "").strip()
+                or RECOMMENDED_CHAT_MODEL
+            )
             LOGGER.debug("Using predefined chat model: %s", model)
 
         temperature = self._get_option(CONF_TEMPERATURE, DEFAULT_TEMPERATURE)

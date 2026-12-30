@@ -21,6 +21,7 @@ from homeassistant.helpers import llm
 from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
+    SelectOptionDict,
     SelectSelectorMode,
     TemplateSelector,
     TextSelector,
@@ -36,8 +37,11 @@ from .const import (
     CONF_IMAGE_MODEL,
     CONF_MAX_TOKENS,
     CONF_PROMPT,
+    CONF_STT_MODEL,
     CONF_TEMPERATURE,
     CONF_TOP_P,
+    CONF_TTS_MODEL,
+    CONF_TTS_VOICE,
     CONF_WORKSPACE_ID,
     DECISION_MODEL,
     DECISION_REGION_OPTIONS,
@@ -58,11 +62,15 @@ from .const import (
     RECOMMENDED_IMAGE_MODEL,
     SUPPORTED_CHAT_MODELS,
     SUPPORTED_IMAGE_MODELS,
+    SUPPORTED_STT_MODELS,
+    SUPPORTED_TTS_MODELS,
     TIMEOUT_SECONDS,
     configured_chat_model,
     resolve_chat_model,
 )
 from .helpers import DashScopeAPIClient
+
+NO_MODEL_SENTINEL = "__none__"
 
 
 async def validate_input(
@@ -168,6 +176,195 @@ async def validate_decision_input(
             await session.close()
 
 
+def _none_model_label(hass: HomeAssistant) -> str:
+    if str(hass.config.language or "").lower().startswith("zh"):
+        return "不使用（不创建实体）"
+    return "None (no entity)"
+
+
+def _model_selector(
+    options: list[str],
+    current: str | None = None,
+    *,
+    include_none: bool = False,
+    none_label: str = "None",
+) -> SelectSelector:
+    """Build an editable dropdown so long model lists stay manageable."""
+    entries: list[SelectOptionDict] = []
+    if include_none:
+        entries.append(SelectOptionDict(value=NO_MODEL_SENTINEL, label=none_label))
+
+    values = list(dict.fromkeys(str(option) for option in options if option))
+    current_value = str(current or "").strip()
+    if (
+        current_value
+        and current_value != NO_MODEL_SENTINEL
+        and current_value not in values
+    ):
+        values.insert(0, current_value)
+    entries.extend(SelectOptionDict(value=value, label=value) for value in values)
+
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=entries,
+            mode=SelectSelectorMode.DROPDOWN,
+            custom_value=True,
+            sort=False,
+        )
+    )
+
+
+def _clean_model_values(data: dict[str, Any]) -> dict[str, Any]:
+    """Strip whitespace and turn the optional-model sentinel into an empty string."""
+    cleaned = dict(data)
+    for key in (
+        CONF_CHAT_MODEL,
+        CONF_CUSTOM_CHAT_MODEL,
+        CONF_IMAGE_MODEL,
+        CONF_CUSTOM_IMAGE_MODEL,
+        CONF_STT_MODEL,
+        CONF_TTS_MODEL,
+        CONF_TTS_VOICE,
+    ):
+        if key not in cleaned:
+            continue
+        value = str(cleaned.get(key) or "").strip()
+        cleaned[key] = "" if value == NO_MODEL_SENTINEL else value
+    if CONF_CHAT_MODEL in cleaned and not cleaned[CONF_CHAT_MODEL]:
+        cleaned[CONF_CHAT_MODEL] = RECOMMENDED_CHAT_MODEL
+    if CONF_IMAGE_MODEL in cleaned and not cleaned[CONF_IMAGE_MODEL]:
+        cleaned[CONF_IMAGE_MODEL] = RECOMMENDED_IMAGE_MODEL
+    return cleaned
+
+
+def _current_model(
+    options: dict[str, Any],
+    custom_key: str,
+    model_key: str,
+    default: str,
+) -> str:
+    """Return the effective model, honoring legacy custom_* overrides."""
+    custom = str(options.get(custom_key) or "").strip()
+    if custom:
+        return custom
+    return str(options.get(model_key) or "").strip() or default
+
+
+def _subentry_schema(
+    hass: HomeAssistant,
+    subentry_type: str,
+    options: dict[str, Any],
+) -> dict[Any, Any]:
+    """Build the model/settings form for a subentry."""
+    schema: dict[Any, Any] = {}
+
+    if subentry_type == "conversation":
+        suggested_llm_apis = options.get(CONF_LLM_HASS_API)
+        if isinstance(suggested_llm_apis, str):
+            suggested_llm_apis = [suggested_llm_apis]
+        hass_apis = [
+            {"label": api.name, "value": api.id}
+            for api in llm.async_get_apis(hass)
+        ]
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_PROMPT,
+                    description={
+                        "suggested_value": options.get(
+                            CONF_PROMPT, DEFAULT_PROMPT
+                        )
+                    },
+                ): TemplateSelector(),
+                vol.Optional(
+                    CONF_LLM_HASS_API,
+                    description={"suggested_value": suggested_llm_apis},
+                ): SelectSelector(
+                    SelectSelectorConfig(options=hass_apis, multiple=True)
+                ),
+            }
+        )
+
+    chat_current = _current_model(
+        options,
+        CONF_CUSTOM_CHAT_MODEL,
+        CONF_CHAT_MODEL,
+        RECOMMENDED_CHAT_MODEL,
+    )
+    schema[
+        vol.Optional(CONF_CHAT_MODEL, default=chat_current)
+    ] = _model_selector(
+        SUPPORTED_CHAT_MODELS,
+        chat_current,
+    )
+
+    if subentry_type == "ai_task_data":
+        image_current = _current_model(
+            options,
+            CONF_CUSTOM_IMAGE_MODEL,
+            CONF_IMAGE_MODEL,
+            RECOMMENDED_IMAGE_MODEL,
+        )
+        schema[
+            vol.Optional(CONF_IMAGE_MODEL, default=image_current)
+        ] = _model_selector(
+            SUPPORTED_IMAGE_MODELS,
+            image_current,
+        )
+
+        stt_current = str(options.get(CONF_STT_MODEL) or "").strip()
+        schema[
+            vol.Optional(
+                CONF_STT_MODEL, default=stt_current or NO_MODEL_SENTINEL
+            )
+        ] = _model_selector(
+            SUPPORTED_STT_MODELS,
+            stt_current,
+            include_none=True,
+            none_label=_none_model_label(hass),
+        )
+
+        tts_current = str(options.get(CONF_TTS_MODEL) or "").strip()
+        schema[
+            vol.Optional(
+                CONF_TTS_MODEL, default=tts_current or NO_MODEL_SENTINEL
+            )
+        ] = _model_selector(
+            SUPPORTED_TTS_MODELS,
+            tts_current,
+            include_none=True,
+            none_label=_none_model_label(hass),
+        )
+        schema[
+            vol.Optional(
+                CONF_TTS_VOICE,
+                description={
+                    "suggested_value": str(
+                        options.get(CONF_TTS_VOICE) or ""
+                    )
+                },
+            )
+        ] = TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT))
+
+    schema.update(
+        {
+            vol.Optional(
+                CONF_TEMPERATURE,
+                default=options.get(CONF_TEMPERATURE, DEFAULT_TEMPERATURE),
+            ): vol.All(vol.Coerce(float), vol.Range(min=0, max=2)),
+            vol.Optional(
+                CONF_TOP_P,
+                default=options.get(CONF_TOP_P, DEFAULT_TOP_P),
+            ): vol.All(vol.Coerce(float), vol.Range(min=0, max=1)),
+            vol.Optional(
+                CONF_MAX_TOKENS,
+                default=options.get(CONF_MAX_TOKENS, DEFAULT_MAX_TOKENS),
+            ): vol.All(vol.Coerce(int), vol.Range(min=1, max=8192)),
+        }
+    )
+    return schema
+
+
 class AITaskConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for AI Task."""
 
@@ -181,8 +378,9 @@ class AITaskConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         
         if user_input is not None:
+            cleaned = _clean_model_values(user_input)
             try:
-                info = await validate_input(self.hass, user_input)
+                info = await validate_input(self.hass, cleaned)
             except InvalidAuth:
                 errors["base"] = "invalid_auth"
             except InvalidWorkspace:
@@ -202,19 +400,35 @@ class AITaskConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_TEMPERATURE,
                     CONF_MAX_TOKENS,
                 ):
-                    value = user_input.get(key)
+                    value = cleaned.get(key)
                     if value not in (None, ""):
                         conversation_data[key] = value
                         ai_task_data[key] = value
-                for key in (CONF_IMAGE_MODEL, CONF_CUSTOM_IMAGE_MODEL):
-                    value = user_input.get(key)
+                for key in (
+                    CONF_IMAGE_MODEL,
+                    CONF_CUSTOM_IMAGE_MODEL,
+                    CONF_STT_MODEL,
+                    CONF_TTS_MODEL,
+                    CONF_TTS_VOICE,
+                ):
+                    value = cleaned.get(key)
                     if value not in (None, ""):
                         ai_task_data[key] = value
 
                 # Create entry with subentries for both conversation and ai_task
+                entry_data = {
+                    key: value
+                    for key, value in cleaned.items()
+                    if key
+                    not in (
+                        CONF_STT_MODEL,
+                        CONF_TTS_MODEL,
+                        CONF_TTS_VOICE,
+                    )
+                }
                 return self.async_create_entry(
                     title=info["title"],
-                    data=user_input,
+                    data=entry_data,
                     subentries=[
                         {
                             "subentry_type": "conversation",
@@ -241,29 +455,35 @@ class AITaskConfigFlow(ConfigFlow, domain=DOMAIN):
                     vol.Optional(
                         CONF_CHAT_MODEL,
                         default=RECOMMENDED_CHAT_MODEL,
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=SUPPORTED_CHAT_MODELS,
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                    vol.Optional(
-                        CONF_CUSTOM_CHAT_MODEL,
-                        description={"suggested_value": ""},
-                    ): TextSelector(
-                        TextSelectorConfig(type=TextSelectorType.TEXT)
+                    ): _model_selector(
+                        SUPPORTED_CHAT_MODELS,
+                        RECOMMENDED_CHAT_MODEL,
                     ),
                     vol.Optional(
                         CONF_IMAGE_MODEL,
                         default=RECOMMENDED_IMAGE_MODEL,
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=SUPPORTED_IMAGE_MODELS,
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
+                    ): _model_selector(
+                        SUPPORTED_IMAGE_MODELS,
+                        RECOMMENDED_IMAGE_MODEL,
                     ),
                     vol.Optional(
-                        CONF_CUSTOM_IMAGE_MODEL,
+                        CONF_STT_MODEL,
+                        default=NO_MODEL_SENTINEL,
+                    ): _model_selector(
+                        SUPPORTED_STT_MODELS,
+                        include_none=True,
+                        none_label=_none_model_label(self.hass),
+                    ),
+                    vol.Optional(
+                        CONF_TTS_MODEL,
+                        default=NO_MODEL_SENTINEL,
+                    ): _model_selector(
+                        SUPPORTED_TTS_MODELS,
+                        include_none=True,
+                        none_label=_none_model_label(self.hass),
+                    ),
+                    vol.Optional(
+                        CONF_TTS_VOICE,
                         description={"suggested_value": ""},
                     ): TextSelector(
                         TextSelectorConfig(type=TextSelectorType.TEXT)
@@ -449,39 +669,13 @@ class AITaskSubentryFlowHandler(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """Set options."""
         if user_input is not None:
-            # Handle LLM_HASS_API - remove if empty
-            if not user_input.get(CONF_LLM_HASS_API):
-                user_input.pop(CONF_LLM_HASS_API, None)
+            cleaned = _clean_model_values(user_input)
+            if not cleaned.get(CONF_LLM_HASS_API):
+                cleaned.pop(CONF_LLM_HASS_API, None)
 
-            try:
-                # Check if this is a new subentry or reconfiguration
-                if self.source == "user":
-                    # Creating new subentry
-                    LOGGER.debug("Creating new subentry with data: %s", user_input)
-                    title = (
-                        DEFAULT_CONVERSATION_NAME
-                        if self._subentry_type == "conversation"
-                        else DEFAULT_AI_TASK_NAME
-                    )
-                    return self.async_create_entry(
-                        title=title,
-                        data=user_input,
-                    )
-                else:
-                    # Reconfiguring existing subentry
-                    LOGGER.debug("Updating subentry with data: %s", user_input)
-                    return self.async_update_and_abort(
-                        self._get_entry(),
-                        self._get_reconfigure_subentry(),
-                        data=user_input,
-                    )
-            except Exception as err:
-                LOGGER.error("Error in async_step_set_options: %s", err, exc_info=True)
-                raise
+            return self._async_save_subentry(cleaned)
 
-        # Get current subentry data
         if self.source == "user":
-            # New subentry
             if self._subentry_type == "ai_task_data":
                 options = RECOMMENDED_AI_TASK_OPTIONS.copy()
             elif self._subentry_type == "conversation":
@@ -489,102 +683,36 @@ class AITaskSubentryFlowHandler(ConfigSubentryFlow):
             else:
                 options = {}
         else:
-            # Reconfiguring existing subentry
-            options = self._get_reconfigure_subentry().data.copy()
-
-        # Get available LLM APIs
-        hass_apis = [
-            {"label": api.name, "value": api.id}
-            for api in llm.async_get_apis(self.hass)
-        ]
-
-        # Get suggested values for LLM_HASS_API
-        suggested_llm_apis = options.get(CONF_LLM_HASS_API)
-        if isinstance(suggested_llm_apis, str):
-            suggested_llm_apis = [suggested_llm_apis]
-
-        schema: dict[Any, Any] = {}
-
-        if self._subentry_type == "conversation":
-            schema.update(
-                {
-                    vol.Optional(
-                        CONF_PROMPT,
-                        description={
-                            "suggested_value": options.get(CONF_PROMPT, DEFAULT_PROMPT)
-                        },
-                    ): TemplateSelector(),
-                    vol.Optional(
-                        CONF_LLM_HASS_API,
-                        description={"suggested_value": suggested_llm_apis},
-                    ): SelectSelector(
-                        SelectSelectorConfig(options=hass_apis, multiple=True)
-                    ),
-                }
-            )
-
-        schema.update(
-            {
-                vol.Optional(
-                    CONF_CHAT_MODEL,
-                    default=resolve_chat_model(options.get(CONF_CHAT_MODEL)),
-                ): SelectSelector(
-                    SelectSelectorConfig(
-                        options=SUPPORTED_CHAT_MODELS,
-                        mode=SelectSelectorMode.DROPDOWN,
-                    )
-                ),
-                vol.Optional(
-                    CONF_CUSTOM_CHAT_MODEL,
-                    description={"suggested_value": options.get(CONF_CUSTOM_CHAT_MODEL, "")},
-                ): TextSelector(
-                    TextSelectorConfig(type=TextSelectorType.TEXT)
-                ),
-            }
-        )
-
-        if self._subentry_type == "ai_task_data":
-            schema.update(
-                {
-                    vol.Optional(
-                        CONF_IMAGE_MODEL,
-                        default=options.get(CONF_IMAGE_MODEL, RECOMMENDED_IMAGE_MODEL),
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=SUPPORTED_IMAGE_MODELS,
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                    vol.Optional(
-                        CONF_CUSTOM_IMAGE_MODEL,
-                        description={"suggested_value": options.get(CONF_CUSTOM_IMAGE_MODEL, "")},
-                    ): TextSelector(
-                        TextSelectorConfig(type=TextSelectorType.TEXT)
-                    ),
-                }
-            )
-
-        schema.update(
-            {
-                vol.Optional(
-                    CONF_TEMPERATURE,
-                    default=options.get(CONF_TEMPERATURE, DEFAULT_TEMPERATURE),
-                ): vol.All(vol.Coerce(float), vol.Range(min=0, max=2)),
-                vol.Optional(
-                    CONF_TOP_P,
-                    default=options.get(CONF_TOP_P, DEFAULT_TOP_P),
-                ): vol.All(vol.Coerce(float), vol.Range(min=0, max=1)),
-                vol.Optional(
-                    CONF_MAX_TOKENS,
-                    default=options.get(CONF_MAX_TOKENS, DEFAULT_MAX_TOKENS),
-                ): vol.All(vol.Coerce(int), vol.Range(min=1, max=8192)),
-            }
-        )
+            options = dict(self._get_reconfigure_subentry().data)
 
         return self.async_show_form(
             step_id="set_options",
-            data_schema=vol.Schema(schema),
+            data_schema=vol.Schema(
+                _subentry_schema(self.hass, self._subentry_type, options)
+            ),
         )
+
+    def _async_save_subentry(self, data: dict[str, Any]) -> SubentryFlowResult:
+        """Create or update the subentry with cleaned model values."""
+        try:
+            if self.source == "user":
+                title = (
+                    DEFAULT_CONVERSATION_NAME
+                    if self._subentry_type == "conversation"
+                    else DEFAULT_AI_TASK_NAME
+                )
+                return self.async_create_entry(title=title, data=data)
+
+            return self.async_update_and_abort(
+                self._get_entry(),
+                self._get_reconfigure_subentry(),
+                data=data,
+            )
+        except Exception as err:
+            LOGGER.error(
+                "Error saving subentry options: %s", err, exc_info=True
+            )
+            raise
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -597,4 +725,3 @@ class AITaskSubentryFlowHandler(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """Handle reconfigure step."""
         return await self.async_step_set_options(user_input)
-

@@ -3,17 +3,18 @@
     "step": {
       "user": {
         "title": "AI Task",
-        "description": "Configure your API key and model settings for AI Task integration.",
+        "description": "Configure your API key and model settings for AI Task integration. Model fields accept a selection or a manually typed model ID.",
         "data": {
           "api_key": "API Key",
           "chat_model": "Chat Model",
           "image_model": "Image Model",
+          "stt_model": "Speech-to-Text Model (optional)",
+          "tts_model": "Text-to-Speech Model (optional)",
+          "tts_voice": "TTS Voice (optional)",
           "temperature": "Temperature (0.0-2.0)",
           "max_tokens": "Max Tokens (1-8192)",
           "workspace_id": "Bailian Workspace ID (optional, for decision model)",
-          "decision_region": "Decision Model Region",
-          "custom_chat_model": "Custom Chat Model",
-          "custom_image_model": "Custom Image Model"
+          "decision_region": "Decision Model Region"
         }
       },
       "reconfigure": {
@@ -46,22 +47,21 @@
   "config_subentries": {
     "conversation": {
       "initiate_flow": {
-        "user": "添加对话代理",
-        "reconfigure": "重新配置对话代理"
+        "user": "Add conversation agent",
+        "reconfigure": "Reconfigure conversation agent"
       },
-      "entry_type": "对话代理",
+      "entry_type": "Conversation agent",
       "step": {
         "set_options": {
+          "title": "Configure conversation agent",
           "data": {
             "prompt": "System Prompt",
             "llm_hass_api": "Control Home Assistant",
             "chat_model": "Chat Model",
-            "custom_chat_model": "Custom Chat Model",
             "temperature": "Temperature",
             "top_p": "Top P",
             "max_tokens": "Max Tokens"
-          },
-          "title": "Configure conversation agent"
+          }
         }
       },
       "abort": {
@@ -71,22 +71,23 @@
     },
     "ai_task_data": {
       "initiate_flow": {
-        "user": "添加人工智能任务",
-        "reconfigure": "重新配置人工智能任务"
+        "user": "Add AI task",
+        "reconfigure": "Reconfigure AI task"
       },
-      "entry_type": "人工智能任务",
+      "entry_type": "AI task",
       "step": {
         "set_options": {
+          "title": "Configure AI task",
           "data": {
             "chat_model": "Chat Model",
-            "custom_chat_model": "Custom Chat Model",
             "image_model": "Image Model",
-            "custom_image_model": "Custom Image Model",
+            "stt_model": "Speech-to-Text Model (optional)",
+            "tts_model": "Text-to-Speech Model (optional)",
+            "tts_voice": "TTS Voice (optional)",
             "temperature": "Temperature",
             "top_p": "Top P",
             "max_tokens": "Max Tokens"
-          },
-          "title": "Configure AI task"
+          }
         }
       },
       "abort": {

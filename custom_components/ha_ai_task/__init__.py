@@ -39,6 +39,8 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = (
     Platform.AI_TASK,
     Platform.CONVERSATION,
+    Platform.STT,
+    Platform.TTS,
 )
 
 # Type alias for config entry with runtime data
